@@ -1,8 +1,25 @@
 {
   "openapi": "3.1.0",
-  "info": {"title": "The Human Record public reader", "version": "1.0.0"},
+  "info": {"title": "The Human Record public reader", "version": "1.1.0"},
   "paths": {
+    "/v1/compatibility": {
+      "get": {
+        "operationId": "getReaderCompatibility",
+        "responses": {
+          "200": {"description": "Active API version, environment and minimum safe client build", "content": {"application/json": {"schema": {
+            "type": "object", "required": ["api_version", "environment", "minimum_build"],
+            "properties": {
+              "api_version": {"const": "1"},
+              "environment": {"type": "string", "enum": ["demo", "staging", "production"]},
+              "minimum_build": {"type": "integer", "minimum": 2, "maximum": 999999999}
+            }
+          }}}},
+          "503": {"description": "Compatibility policy unavailable"}
+        }
+      }
+    },
     "/v1/incidents": {
+      "parameters": [{"$ref": "#/components/parameters/TrackerBuild"}, {"$ref": "#/components/parameters/TrackerEnvironment"}],
       "get": {
         "operationId": "listIncidents",
         "parameters": [
@@ -19,12 +36,15 @@
         "responses": {
           "200": {"description": "Page of current public incident summaries", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IncidentPage"}}}},
           "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "409": {"$ref": "#/components/responses/EnvironmentMismatch"},
+          "426": {"$ref": "#/components/responses/ClientUpgrade"},
           "429": {"$ref": "#/components/responses/RateLimited"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
       }
     },
     "/v1/incidents/{public_id}": {
+      "parameters": [{"$ref": "#/components/parameters/TrackerBuild"}, {"$ref": "#/components/parameters/TrackerEnvironment"}],
       "get": {
         "operationId": "getIncident",
         "parameters": [{"name": "public_id", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^r_[a-z0-9]{16}$"}}],
@@ -32,6 +52,8 @@
           "200": {"description": "Current sanitized revision", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IncidentDetail"}}}},
           "404": {"description": "No public revision available for this ID", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReaderError"}}}},
           "410": {"description": "An earlier public record was withdrawn. No previous payload is returned.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReaderError"}}}},
+          "409": {"$ref": "#/components/responses/EnvironmentMismatch"},
+          "426": {"$ref": "#/components/responses/ClientUpgrade"},
           "429": {"$ref": "#/components/responses/RateLimited"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
@@ -48,12 +70,15 @@
       }
     },
     "/v1/corrections": {
+      "parameters": [{"$ref": "#/components/parameters/TrackerBuild"}, {"$ref": "#/components/parameters/TrackerEnvironment"}],
       "get": {
         "operationId": "getCorrectionIntakeStatus",
         "responses": {
           "200": {"description": "Current intake availability", "content": {"application/json": {"schema": {
             "type": "object", "required": ["enabled"], "properties": {"enabled": {"type": "boolean"}}
-          }}}}
+          }}}},
+          "409": {"$ref": "#/components/responses/EnvironmentMismatch"},
+          "426": {"$ref": "#/components/responses/ClientUpgrade"}
         }
       },
       "post": {
@@ -71,9 +96,10 @@
           "202": {"description": "Private receipt", "content": {"application/json": {"schema": {
             "type": "object", "required": ["reference"], "properties": {"reference": {"type": "string", "format": "uuid"}}
           }}}},
-          "409": {"description": "Retry key cannot be reused for this submission"},
+          "409": {"description": "Retry key conflict or client environment mismatch"},
           "413": {"description": "Request exceeds 8 KiB"},
           "422": {"description": "Invalid correction request"},
+          "426": {"$ref": "#/components/responses/ClientUpgrade"},
           "429": {"description": "Intake rate limit reached"},
           "503": {"description": "Staffed intake unavailable"}
         }
@@ -81,7 +107,19 @@
     }
   },
   "components": {
+    "parameters": {
+      "TrackerBuild": {"name": "X-Tracker-Build", "in": "header", "required": true, "schema": {"type": "string", "pattern": "^[1-9][0-9]{0,8}$"}},
+      "TrackerEnvironment": {"name": "X-Tracker-Environment", "in": "header", "required": true, "schema": {"type": "string", "enum": ["demo", "staging", "production"]}}
+    },
     "responses": {
+      "EnvironmentMismatch": {"description": "The client build targets a different release environment"},
+      "ClientUpgrade": {"description": "The client is missing a usable build number or is below the server minimum", "content": {"application/json": {"schema": {
+        "type": "object", "required": ["detail", "minimum_build", "message"], "properties": {
+          "detail": {"const": "client_update_required"},
+          "minimum_build": {"type": "integer", "minimum": 2},
+          "message": {"type": "string"}
+        }
+      }}}},
       "InvalidRequest": {"description": "Invalid filters or cursor", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReaderError"}}}},
       "RateLimited": {"description": "Read limit exceeded", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReaderError"}}}},
       "Unavailable": {"description": "Current public data cannot be verified", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReaderError"}}}}

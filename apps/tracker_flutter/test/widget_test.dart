@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:reader_contract/reader_demo_fixture.dart';
 import 'package:tracker_flutter/features/reader/reader_api.dart';
@@ -12,6 +11,8 @@ import 'package:tracker_flutter/app/app_config.dart';
 import 'package:tracker_flutter/features/reader/reader_content.dart';
 import 'package:tracker_flutter/features/reader/reader_data.dart';
 import 'package:tracker_flutter/main.dart';
+
+import 'api_fixture.dart';
 
 const _first = 'r_4q8k3m7p2c9t6d5x';
 const _disagreement = 'Diverging injury reports in Area A';
@@ -114,6 +115,16 @@ void main() {
     expect(find.text('What sources report'), findsNothing);
     await _route(tester, '/internal/review');
     expect(find.text('Record unavailable'), findsOneWidget);
+    await _route(tester, 'https://untrusted.example/review');
+    expect(find.text('Record unavailable'), findsOneWidget);
+    await _route(tester, '/review?next=https://untrusted.example');
+    expect(find.text('Record unavailable'), findsOneWidget);
+    await _route(tester, '/review');
+    expect(
+      find.text('Open the reviewer workspace in a desktop browser over HTTPS.'),
+      findsOneWidget,
+    );
+    expect(find.text('Sign in'), findsNothing);
     await _route(tester, '/corrections');
     expect(
       find.text('Correction intake is currently unavailable.'),
@@ -130,10 +141,10 @@ void main() {
         Uri.parse('https://demo.example.org'),
         client: MockClient((request) async {
           if (request.url.path != '/v1/corrections') {
-            return http.Response('{}', 503);
+            return apiResponse('{}', 503);
           }
           if (request.method == 'GET') {
-            return http.Response('{"enabled":true}', 200);
+            return apiResponse('{"enabled":true}', 200);
           }
           keys.add(request.headers['idempotency-key']);
           expect(jsonDecode(request.body), {
@@ -144,8 +155,8 @@ void main() {
           expect(request.headers.containsKey('authorization'), isFalse);
           expect(request.followRedirects, isFalse);
           return keys.length == 1
-              ? http.Response('{}', 429)
-              : http.Response('{"reference":"$reference"}', 202);
+              ? apiResponse('{}', 429)
+              : apiResponse('{"reference":"$reference"}', 202);
         }),
       );
       addTearDown(api.close);
@@ -277,20 +288,20 @@ void main() {
       final api = ReaderApi(
         Uri.parse('https://demo.example.org'),
         client: MockClient((request) async {
-          if (offline) return http.Response('{}', 503);
+          if (offline) return apiResponse('{}', 503);
           if (request.url.path == '/v1/incidents') {
-            return http.Response(jsonEncode(fixture['pages'][0]), 200);
+            return apiResponse(jsonEncode(fixture['pages'][0]), 200);
           }
           if (request.url.path == '/v1/methodology') {
-            return http.Response(jsonEncode(fixture['methodology']), 200);
+            return apiResponse(jsonEncode(fixture['methodology']), 200);
           }
           if (withdrawn) {
-            return http.Response(
+            return apiResponse(
               jsonEncode({'code': 'withdrawn', 'request_id': 'test'}),
               410,
             );
           }
-          return http.Response(jsonEncode(fixture['details'][_first]), 200);
+          return apiResponse(jsonEncode(fixture['details'][_first]), 200);
         }),
       );
       await tester.pumpWidget(

@@ -11,13 +11,14 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.client_policy import REVIEW_PREFIX
 from backend.matching import store as matching
 from backend.operations import source_health
 from backend.publication import store as publication
 from . import auth, store
 from .session import authorization as browser_authorization
 
-router = APIRouter(prefix="/internal")
+router = APIRouter(prefix=REVIEW_PREFIX)
 Authorization = Annotated[str | None, Depends(browser_authorization)]
 Key = Annotated[UUID, Header(alias="Idempotency-Key")]
 Reason = Literal["faithful", "incorrect", "insufficient_evidence", "safety", "source_change",

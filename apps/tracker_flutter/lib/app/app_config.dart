@@ -36,7 +36,8 @@ final class AppConfig {
     return switch (environment) {
       'demo' => _demoOrigin,
       'staging' => _stagingOrigin,
-      _ => _productionOrigin,
+      'production' => _productionOrigin,
+      _ => throw StateError('Unknown app environment'),
     };
   }
 }

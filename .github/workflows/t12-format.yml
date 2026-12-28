@@ -1,0 +1,30 @@
+name: T12 format and verify
+on:
+  push:
+    branches: [task/t12-reader-integration]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/tracker_flutter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          channel: stable
+          flutter-version-file: apps/tracker_flutter/pubspec.yaml
+          cache: true
+      - run: flutter pub get
+      - run: dart format lib test
+      - run: tar -czf "${RUNNER_TEMP}/t12-format.tar.gz" lib test pubspec.lock linux/flutter/generated_plugin_registrant.cc linux/flutter/generated_plugin_registrant.h linux/flutter/generated_plugins.cmake
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t12-format
+          path: ${{ runner.temp }}/t12-format.tar.gz
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub

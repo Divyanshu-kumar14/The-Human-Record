@@ -339,7 +339,7 @@ class ReviewAPITests(unittest.TestCase):
             self.assertEqual(asyncio.run(request("GET", "/internal/review-session", None, extra_headers=browser))[0], 401)
 
 
-    def publication_policy(self, *, citation=True, unsafe=False):
+    def publication_policy(self, *, citation=True, unsafe=False, public_url=None):
         current = self.current()
         claim = current["claim"]
         version = "pub-" + uuid4().hex
@@ -347,6 +347,8 @@ class ReviewAPITests(unittest.TestCase):
                     "version_ref": "Reviewed reference A", "published_on": None}
         if unsafe:
             metadata["label"] = "https://restricted.example/private-title"
+        if public_url is not None:
+            metadata["public_url"] = public_url
         config = {"enabled": True, "approved_text": [claim[k] for k in (
             "coarse_region", "qualifier", "population_detail", "scope_detail", "event_date_note") if claim[k]],
             "citations": {str(self.version): metadata} if citation else {}}
@@ -378,7 +380,7 @@ class ReviewAPITests(unittest.TestCase):
         return result, body
 
     def test_publish_projection_roles_receipt_and_withdrawal_despite_pause(self):
-        current = self.publication_policy()
+        current = self.publication_policy(public_url="https://example.org/reviewed-report")
         body = self.publish_body(current)
         for token in ("first", "worker", "admin"):
             self.call("POST", "/internal/publications", token, body, uuid4(), 403)
@@ -399,6 +401,7 @@ class ReviewAPITests(unittest.TestCase):
         path = f"/v1/incidents/{public_id}"
         detail = self.call("GET", path, None)
         self.assertEqual(detail["summary"]["id"], public_id)
+        self.assertEqual(detail["citations"][0]["public_url"], "https://example.org/reviewed-report")
         self.assertEqual(detail["accounts"], preview["publication_detail"]["preview"]["accounts"])
         self.assertNotIn(str(self.ref.claim_id), json.dumps(detail))
         self.assertNotIn(str(self.version), json.dumps(detail))
@@ -463,8 +466,10 @@ class ReviewAPITests(unittest.TestCase):
             self.assertEqual(self.call("GET", f"/v1/incidents/{public_id}", None, status=503)["code"], "unavailable")
 
     def test_publication_requires_safe_version_citation_and_second_review(self):
-        for citation, unsafe in ((False, False), (True, True)):
-            current = self.publication_policy(citation=citation, unsafe=unsafe)
+        for citation, unsafe, url in ((False, False, None), (True, True, None),
+                                      (True, False, "https://example.org/private?token=secret"),
+                                      (True, False, "https://host.internal/report")):
+            current = self.publication_policy(citation=citation, unsafe=unsafe, public_url=url)
             self.decision(current)
             current = self.current()
             self.assertTrue(current["review"]["eligible"])

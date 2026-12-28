@@ -31,11 +31,13 @@ Future<void> _start(
   WidgetTester tester, {
   ReaderLoader load = loadDemoReader,
   String androidAppLinkHost = '',
+  String iosAppLinkHost = '',
 }) => tester.pumpWidget(
   TrackerApp(
     config: AppConfig(
       environment: 'demo',
       androidAppLinkHost: androidAppLinkHost,
+      iosAppLinkHost: iosAppLinkHost,
     ),
     load: load,
   ),
@@ -54,34 +56,45 @@ Future<void> _route(WidgetTester tester, String path) async {
 }
 
 void main() {
-  testWidgets('Android app links open only canonical public details', (
-    tester,
-  ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    const host = 'reader.example.org';
-    final location = '/records/$_first';
-    await _start(tester, androidAppLinkHost: host);
-    await _route(tester, 'https://$host$location');
-    expect(find.text(_disagreement), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(_search, findsOneWidget);
-    for (final link in [
-      'http://$host$location',
-      'https://$host:8443$location',
-      'https://$host.example$location',
-      'https://reader@$host$location',
-      'https://$host$location?next=https://external.example',
-      'https://$host$location#review',
-      'https://$host/review',
-      'https://$host/records/private-id',
-    ]) {
-      await _route(tester, link);
-      expect(find.text('Record unavailable'), findsOneWidget, reason: link);
-      expect(find.text(_disagreement), findsNothing, reason: link);
-    }
-  });
+  const androidHost = 'android.example.org';
+  const iosHost = 'ios.example.org';
+  for (final (platform, host, otherHost) in [
+    (TargetPlatform.android, androidHost, iosHost),
+    (TargetPlatform.iOS, iosHost, androidHost),
+  ]) {
+    testWidgets('${platform.name} links open only canonical public details', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = platform;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final location = '/records/$_first';
+      await _start(
+        tester,
+        androidAppLinkHost: androidHost,
+        iosAppLinkHost: iosHost,
+      );
+      await _route(tester, 'https://$host$location');
+      expect(find.text(_disagreement), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(_search, findsOneWidget);
+      for (final link in [
+        'http://$host$location',
+        'https://$host:8443$location',
+        'https://$host.example$location',
+        'https://$otherHost$location',
+        'https://reader@$host$location',
+        'https://$host$location?next=https://external.example',
+        'https://$host$location#review',
+        'https://$host/review',
+        'https://$host/records/private-id',
+      ]) {
+        await _route(tester, link);
+        expect(find.text('Record unavailable'), findsOneWidget, reason: link);
+        expect(find.text(_disagreement), findsNothing, reason: link);
+      }
+    });
+  }
 
   testWidgets(
     'rotation and system back preserve the current route and search',

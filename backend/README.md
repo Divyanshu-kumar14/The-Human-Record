@@ -92,3 +92,7 @@ RSS captures store identifiers and hashes of the parsed item plus its channel la
 ## Incident and lineage review
 
 Use the [internal review operations](matching/README.md) to suggest incident matches, review evidence origins, attach or retract exact accounts, and record separate harm and attribution assessments.
+
+## Reviewer API
+
+See [review/README.md](review/README.md) for the managed authentication configuration, reviewer database grants, policy initialization, revision and approval contracts, and receipt recovery.

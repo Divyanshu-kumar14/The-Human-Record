@@ -33,7 +33,7 @@ The reader revalidates on navigation, foreground resume and a 20-second foregrou
 
 ## Smoke builds
 
-GitHub Actions runs the shared checks and builds each demo target independently. The web job also verifies that a staging release build fails when given the production origin. Device and browser validation belongs to the demo and release checklists.
+GitHub Actions runs the shared checks and builds each demo target independently. The web job also verifies that a staging release build fails when given the production origin. Follow the [shared release checklist](RELEASE.md) for signed candidates, device and browser validation, and rollback.
 
 | Target | Workstation or runner | Command and artifact |
 | --- | --- | --- |

@@ -15,10 +15,12 @@ bool get desktopReviewAvailable =>
 
 class ReviewEntry extends StatefulWidget {
   const ReviewEntry({
+    required this.environment,
     required this.exit,
     required this.registerLeave,
     super.key,
   });
+  final String environment;
   final VoidCallback exit;
   final ValueChanged<Future<bool> Function()?> registerLeave;
 
@@ -27,7 +29,10 @@ class ReviewEntry extends StatefulWidget {
 }
 
 class _ReviewEntryState extends State<ReviewEntry> {
-  late final ReviewApi _api = ReviewApi(Uri.base);
+  late final ReviewApi _api = ReviewApi(
+    Uri.base,
+    environment: widget.environment,
+  );
 
   @override
   Widget build(BuildContext context) {

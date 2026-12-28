@@ -127,9 +127,9 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
         : const ReviewFailure(0, 'response_unavailable');
     setState(() {
       _busy = false;
-      if (failure.unauthorized) {
+      if (failure.unauthorized || failure.incompatible) {
         _ready = false;
-        _signInRequired = true;
+        _signInRequired = failure.unauthorized;
         _actor = null;
         _roles = [];
         _detail = null;
@@ -137,8 +137,11 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
         _cursor = null;
         _pending = null;
         _discard();
-        _message =
-            'Your reviewer session is no longer authorized. Sign in again.';
+        _message = failure.unauthorized
+            ? 'Your reviewer session is no longer authorized. Sign in again.'
+            : failure.code == 'client_environment_mismatch'
+            ? 'This server belongs to a different release environment.'
+            : 'Update the tracker and verify server compatibility to resume review.';
       } else {
         _ready = false;
         _message = 'Verification required · ${label(failure.code)}';

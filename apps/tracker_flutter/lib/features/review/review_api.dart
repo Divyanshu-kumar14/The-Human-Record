@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../../app/api_compatibility.dart';
+
 typedef ReviewObject = Map<String, dynamic>;
 
 ReviewObject object(Object? value) => Map<String, dynamic>.from(value as Map);
@@ -14,6 +16,8 @@ class ReviewFailure implements Exception {
   final int status;
   final String code;
   bool get unauthorized => status == 401 || status == 403;
+  bool get incompatible =>
+      status == 426 || code == 'client_environment_mismatch';
   bool get ambiguous => status == 0 || status >= 500;
 }
 
@@ -58,10 +62,12 @@ class ReviewApi {
   ReviewApi(
     this.origin, {
     http.Client? client,
+    this.environment = 'demo',
     this.timeout = const Duration(seconds: 15),
   }) : _client = client ?? http.Client();
 
   final Uri origin;
+  final String environment;
   final http.Client _client;
   final Duration timeout;
 
@@ -76,6 +82,7 @@ class ReviewApi {
     }
     final request = http.Request(method, origin.resolve(path))
       ..followRedirects = false
+      ..headers.addAll(trackerHeaders(environment))
       ..headers['X-Review-Workspace'] = '1'
       ..headers['Accept'] = 'application/json';
     if (body != null) {
@@ -88,6 +95,17 @@ class ReviewApi {
           .send(request)
           .then(http.Response.fromStream)
           .timeout(timeout);
+      if (path.startsWith('$reviewPrefix/')) {
+        final serverEnvironment = response.headers['x-tracker-environment'];
+        if (serverEnvironment != null && serverEnvironment != environment) {
+          throw const ReviewFailure(409, 'client_environment_mismatch');
+        }
+        if (response.statusCode == 426 ||
+            ((response.statusCode < 300 || response.statusCode == 404) &&
+                !compatibleApi(response.headers, environment))) {
+          throw const ReviewFailure(426, 'client_update_required');
+        }
+      }
       if (response.statusCode == 204) return {};
       ReviewObject result;
       try {
@@ -114,29 +132,30 @@ class ReviewApi {
     }
   }
 
-  Future<ReviewObject> session() => _request('GET', '/internal/review-session');
+  Future<ReviewObject> session() =>
+      _request('GET', '$reviewPrefix/review-session');
   Future<ReviewObject> queue([ReviewObject? cursor]) => _request(
     'GET',
     Uri(
-      path: '/internal/reviews',
+      path: '$reviewPrefix/reviews',
       queryParameters: cursor?.map(
         (key, value) => MapEntry(key, value.toString()),
       ),
     ).toString(),
   );
   Future<ReviewDetail> detail(String id) async =>
-      ReviewDetail(await _request('GET', '/internal/reviews/$id'));
+      ReviewDetail(await _request('GET', '$reviewPrefix/reviews/$id'));
   Future<ReviewObject> sourceHealth([String? after]) => _request(
     'GET',
     Uri(
-      path: '/internal/source-health',
+      path: '$reviewPrefix/source-health',
       queryParameters: {'after': ?after},
     ).toString(),
   );
   Future<ReviewObject> sourceFollowups([int? after]) => _request(
     'GET',
     Uri(
-      path: '/internal/source-followups',
+      path: '$reviewPrefix/source-followups',
       queryParameters: {if (after != null) 'after': '$after'},
     ).toString(),
   );
@@ -144,7 +163,7 @@ class ReviewApi {
       _request(
         'GET',
         Uri(
-          path: '/internal/source-followups/$job/claims',
+          path: '$reviewPrefix/source-followups/$job/claims',
           queryParameters: {
             if (cursor != null) ...{
               'after_claim': '${cursor['claim_id']}',
@@ -155,9 +174,9 @@ class ReviewApi {
         ).toString(),
       );
   Future<ReviewObject> write(String path, ReviewObject body, String key) =>
-      _request('POST', '/internal$path', body: body, key: key);
+      _request('POST', '$reviewPrefix$path', body: body, key: key);
   Future<ReviewObject> receipt(String key) =>
-      _request('GET', '/internal/receipts/$key');
+      _request('GET', '$reviewPrefix/receipts/$key');
   Future<void> logout() async {
     await _request('POST', '/review-auth/logout');
   }

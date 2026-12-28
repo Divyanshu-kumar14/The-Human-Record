@@ -3,16 +3,19 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:reader_contract/reader_models.dart';
 
+import '../../app/api_compatibility.dart';
 import 'reader_data.dart';
 
 final class ReaderApi implements ReaderSource {
   ReaderApi(
     this.origin, {
     http.Client? client,
+    this.environment = 'demo',
     this.timeout = const Duration(seconds: 8),
   }) : _client = client ?? http.Client();
 
   final Uri origin;
+  final String environment;
   final http.Client _client;
   final Duration timeout;
 
@@ -27,6 +30,7 @@ final class ReaderApi implements ReaderSource {
   }) async {
     final request = http.Request('POST', origin.resolve('/v1/corrections'))
       ..followRedirects = false
+      ..headers.addAll(trackerHeaders(environment))
       ..headers['Content-Type'] = 'application/json'
       ..headers['Idempotency-Key'] = key
       ..body = jsonEncode({
@@ -39,6 +43,7 @@ final class ReaderApi implements ReaderSource {
           .send(request)
           .then(http.Response.fromStream)
           .timeout(timeout);
+      _checkCompatibility(response);
       switch (response.statusCode) {
         case 202:
           final json = jsonDecode(utf8.decode(response.bodyBytes)) as Map;
@@ -88,11 +93,13 @@ final class ReaderApi implements ReaderSource {
               origin.resolve(path).replace(queryParameters: query),
             )
             ..followRedirects = false
+            ..headers.addAll(trackerHeaders(environment))
             ..headers['Accept'] = 'application/json';
       final response = await _client
           .send(request)
           .then(http.Response.fromStream)
           .timeout(timeout);
+      _checkCompatibility(response);
       if (response.statusCode == 401 || response.statusCode == 403) {
         throw const ReaderFailure(
           'Access expired or restricted. Reconnect to the private demo and retry.',
@@ -132,6 +139,29 @@ final class ReaderApi implements ReaderSource {
     } catch (_) {
       throw const ReaderFailure(
         'Current evidence could not be loaded. Check the connection and retry.',
+      );
+    }
+  }
+
+  void _checkCompatibility(http.Response response) {
+    if (response.statusCode == 426) {
+      throw const ReaderFailure(
+        'Update the tracker to access current records.',
+      );
+    }
+    final serverEnvironment = response.headers['x-tracker-environment'];
+    if (serverEnvironment != null && serverEnvironment != environment) {
+      throw const ReaderFailure(
+        'This server belongs to a different release environment.',
+      );
+    }
+    if ((response.statusCode == 200 ||
+            response.statusCode == 202 ||
+            response.statusCode == 404 ||
+            response.statusCode == 410) &&
+        !compatibleApi(response.headers, environment)) {
+      throw const ReaderFailure(
+        'The server version could not be verified. Check for an update.',
       );
     }
   }

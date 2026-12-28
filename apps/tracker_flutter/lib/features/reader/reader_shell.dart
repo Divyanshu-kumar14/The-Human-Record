@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_contract/reader_models.dart';
 
+import '../review/review_entry.dart';
 import 'reader_content.dart';
 import 'reader_data.dart';
 import 'reader_route.dart';
@@ -84,6 +85,13 @@ class _ReaderShellState extends State<ReaderShell> {
           appBar: AppBar(
             toolbarHeight: scaler.scale(kToolbarHeight),
             title: const Text('The Human Record', maxLines: 2),
+            actions: [
+              if (desktopReviewAvailable)
+                TextButton(
+                  onPressed: () => _open(ReaderPage.review),
+                  child: const Text('Reviewer workspace'),
+                ),
+            ],
           ),
           bottomNavigationBar: rail
               ? null

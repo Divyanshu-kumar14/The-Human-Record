@@ -64,12 +64,15 @@ class _ReaderShellState extends State<ReaderShell> {
 
   @override
   Widget build(BuildContext context) {
-    final active = _destinations.indexWhere((item) => item.$1 == widget.location.page);
+    final active = _destinations.indexWhere(
+      (item) => item.$1 == widget.location.page,
+    );
     final selected = active < 0 ? 0 : active;
     final demo = widget.environment == 'demo';
     return LayoutBuilder(
       builder: (context, size) {
-        final width = size.maxWidth / (MediaQuery.textScalerOf(context).scale(16) / 16);
+        final width =
+            size.maxWidth / (MediaQuery.textScalerOf(context).scale(16) / 16);
         final rail = width >= 600 && size.maxHeight >= 420;
         final split = rail && width >= 1024;
         return Scaffold(
@@ -89,7 +92,9 @@ class _ReaderShellState extends State<ReaderShell> {
                             child: TextButton(
                               style: TextButton.styleFrom(
                                 backgroundColor: i == selected
-                                    ? Theme.of(context).colorScheme.secondaryContainer
+                                    ? Theme.of(context)
+                                          .colorScheme
+                                          .secondaryContainer
                                     : null,
                               ),
                               onPressed: () => _open(destination.$1),
@@ -106,11 +111,12 @@ class _ReaderShellState extends State<ReaderShell> {
               children: [
                 if (demo || widget.environment == 'staging')
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 6,
+                    ),
                     child: Text(
-                      demo
-                          ? 'Demo build · Fictional records'
-                          : 'Staging build',
+                      demo ? 'Demo build · Fictional records' : 'Staging build',
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -120,11 +126,15 @@ class _ReaderShellState extends State<ReaderShell> {
                       if (rail) ...[
                         NavigationRail(
                           selectedIndex: selected,
-                          onDestinationSelected: (index) => _open(_destinations[index].$1),
+                          onDestinationSelected: (index) =>
+                              _open(_destinations[index].$1),
                           labelType: NavigationRailLabelType.all,
                           destinations: [
                             for (final (_, icon, label) in _destinations)
-                              NavigationRailDestination(icon: Icon(icon), label: Text(label)),
+                              NavigationRailDestination(
+                                icon: Icon(icon),
+                                label: Text(label),
+                              ),
                           ],
                         ),
                         const VerticalDivider(width: 1),
@@ -132,7 +142,8 @@ class _ReaderShellState extends State<ReaderShell> {
                       Expanded(
                         child: FutureBuilder<ReaderData>(
                           future: _request,
-                          builder: (context, snapshot) => _body(snapshot, split),
+                          builder: (context, snapshot) =>
+                              _body(snapshot, split),
                         ),
                       ),
                     ],
@@ -175,7 +186,11 @@ class _ReaderShellState extends State<ReaderShell> {
       );
     }
     if (page == ReaderPage.missing) {
-      return ReaderScrollPage(title: 'Record unavailable', beforeTitle: back, children: const []);
+      return ReaderScrollPage(
+        title: 'Record unavailable',
+        beforeTitle: back,
+        children: const [],
+      );
     }
     if (snapshot.connectionState == ConnectionState.waiting) {
       return const Center(
@@ -208,12 +223,16 @@ class _ReaderShellState extends State<ReaderShell> {
     final content = switch (page) {
       ReaderPage.records => const ReaderScrollPage(
         title: 'Select a record',
-        children: [Text('Open a record to review its reports, sources and revisions.')],
+        children: [
+          Text('Open a record to review its reports, sources and revisions.'),
+        ],
       ),
       _ when data.withdrawn.containsKey(id) => ReaderScrollPage(
         title: 'Record withdrawn',
         beforeTitle: split ? null : back,
-        children: const [Text('This record has been withdrawn from public access.')],
+        children: const [
+          Text('This record has been withdrawn from public access.'),
+        ],
       ),
       _ when detail != null => IncidentContent(
         detail: detail,
@@ -248,7 +267,8 @@ class _ReaderShellState extends State<ReaderShell> {
       return (_region == null || _region == record.region) &&
           (_harm == null || record.harmTypes.contains(_harm)) &&
           (_support == null || record.supportLabels.contains(_support)) &&
-          (_contention == null || record.contentionLabels.contains(_contention)) &&
+          (_contention == null ||
+              record.contentionLabels.contains(_contention)) &&
           (year == null || start != null && start <= year && year <= end!) &&
           (_query.isEmpty ||
               record.title.toLowerCase().contains(_query) ||
@@ -258,7 +278,11 @@ class _ReaderShellState extends State<ReaderShell> {
     final years = {
       for (final item in all)
         if (_dateYear(item.eventPeriod.start) case final start?)
-          for (var year = start; year <= (_dateYear(item.eventPeriod.end) ?? start); year++)
+          for (
+            var year = start;
+            year <= (_dateYear(item.eventPeriod.end) ?? start);
+            year++
+          )
             year,
     }.toList()..sort();
 
@@ -273,7 +297,8 @@ class _ReaderShellState extends State<ReaderShell> {
             labelText: 'Search records',
             prefixIcon: Icon(Icons.search),
           ),
-          onChanged: (value) => _filter(() => _query = value.trim().toLowerCase()),
+          onChanged: (value) =>
+              _filter(() => _query = value.trim().toLowerCase()),
         ),
         ExpansionTile(
           title: const Text('Filters'),
@@ -283,11 +308,41 @@ class _ReaderShellState extends State<ReaderShell> {
               child: Wrap(
                 spacing: 8,
                 children: [
-                  _filterMenu('Area', _region, regions, (value) => value, (value) => _region = value),
-                  _filterMenu('Year', _year, years, (value) => '$value', (value) => _year = value),
-                  _filterMenu('Harm', _harm, HarmType.values, harmLabel, (value) => _harm = value),
-                  _filterMenu('Support', _support, Support.values, supportLabel, (value) => _support = value),
-                  _filterMenu('Contention', _contention, Contention.values, contentionLabel, (value) => _contention = value),
+                  _filterMenu(
+                    'Area',
+                    _region,
+                    regions,
+                    (value) => value,
+                    (value) => _region = value,
+                  ),
+                  _filterMenu(
+                    'Year',
+                    _year,
+                    years,
+                    (value) => '$value',
+                    (value) => _year = value,
+                  ),
+                  _filterMenu(
+                    'Harm',
+                    _harm,
+                    HarmType.values,
+                    harmLabel,
+                    (value) => _harm = value,
+                  ),
+                  _filterMenu(
+                    'Support',
+                    _support,
+                    Support.values,
+                    supportLabel,
+                    (value) => _support = value,
+                  ),
+                  _filterMenu(
+                    'Contention',
+                    _contention,
+                    Contention.values,
+                    contentionLabel,
+                    (value) => _contention = value,
+                  ),
                 ],
               ),
             ),
@@ -337,13 +392,20 @@ class _ReaderShellState extends State<ReaderShell> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(record.title, style: Theme.of(context).textTheme.titleMedium),
-                    Text('${record.region ?? 'Area unknown'} · ${periodLabel(record.eventPeriod)}'),
-                    Text([
-                      ...record.harmTypes.map(harmLabel),
-                      ...record.supportLabels.map(supportLabel),
-                      ...record.contentionLabels.map(contentionLabel),
-                    ].join(' · ')),
+                    Text(
+                      record.title,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    Text(
+                      '${record.region ?? 'Area unknown'} · ${periodLabel(record.eventPeriod)}',
+                    ),
+                    Text(
+                      [
+                        ...record.harmTypes.map(harmLabel),
+                        ...record.supportLabels.map(supportLabel),
+                        ...record.contentionLabels.map(contentionLabel),
+                      ].join(' · '),
+                    ),
                   ],
                 ),
               ),
@@ -367,7 +429,8 @@ class _ReaderShellState extends State<ReaderShell> {
   ) => PopupMenuButton<int>(
     tooltip: 'Filter by ${name.toLowerCase()}',
     initialValue: selected == null ? -1 : values.indexOf(selected),
-    onSelected: (index) => _filter(() => set(index == -1 ? null : values[index])),
+    onSelected: (index) =>
+        _filter(() => set(index == -1 ? null : values[index])),
     itemBuilder: (context) => [
       const PopupMenuItem(value: -1, child: Text('Any')),
       for (final (index, value) in values.indexed)
@@ -380,4 +443,5 @@ class _ReaderShellState extends State<ReaderShell> {
   );
 }
 
-int? _dateYear(String? date) => date == null ? null : int.parse(date.substring(0, 4));
+int? _dateYear(String? date) =>
+    date == null ? null : int.parse(date.substring(0, 4));

@@ -24,15 +24,22 @@ Future<ReaderData> loadDemoReader() async {
   final details = json['details'] as Map<String, Object?>;
   final withdrawn = json['withdrawn'] as Map<String, Object?>;
   return ReaderData(
-    pages: (json['pages'] as List).map((value) {
-      return IncidentPage.fromJson(value as Map<String, Object?>);
-    }).toList(growable: false),
+    pages: (json['pages'] as List)
+        .map((value) {
+          return IncidentPage.fromJson(value as Map<String, Object?>);
+        })
+        .toList(growable: false),
     details: details.map((key, value) {
-      return MapEntry(key, IncidentDetail.fromJson(value as Map<String, Object?>));
+      return MapEntry(
+        key,
+        IncidentDetail.fromJson(value as Map<String, Object?>),
+      );
     }),
     withdrawn: withdrawn.map((key, value) {
       return MapEntry(key, ReaderError.fromJson(value as Map<String, Object?>));
     }),
-    methodology: Methodology.fromJson(json['methodology'] as Map<String, Object?>),
+    methodology: Methodology.fromJson(
+      json['methodology'] as Map<String, Object?>,
+    ),
   );
 }

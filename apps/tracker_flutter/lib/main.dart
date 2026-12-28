@@ -4,10 +4,15 @@ import 'app/app_config.dart';
 import 'features/reader/reader_data.dart';
 import 'features/reader/reader_route.dart';
 
-void main() => runApp(TrackerApp(
-  config: buildConfig,
-  load: const String.fromEnvironment('APP_ENV', defaultValue: 'demo') == 'demo' ? loadDemoReader : null,
-));
+void main() => runApp(
+  TrackerApp(
+    config: buildConfig,
+    load:
+        const String.fromEnvironment('APP_ENV', defaultValue: 'demo') == 'demo'
+        ? loadDemoReader
+        : null,
+  ),
+);
 
 class TrackerApp extends StatefulWidget {
   const TrackerApp({required this.config, this.load, super.key});
@@ -20,7 +25,10 @@ class TrackerApp extends StatefulWidget {
 }
 
 class _TrackerAppState extends State<TrackerApp> {
-  late final ReaderRouter _router = ReaderRouter(environment: widget.config.environment, load: widget.load);
+  late final ReaderRouter _router = ReaderRouter(
+    environment: widget.config.environment,
+    load: widget.load,
+  );
 
   @override
   void dispose() {
@@ -30,16 +38,19 @@ class _TrackerAppState extends State<TrackerApp> {
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF345878);
+    ThemeData theme(Brightness brightness, {double contrast = 0}) => ThemeData(
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xFF345878),
+        brightness: brightness,
+        contrastLevel: contrast,
+      ),
+    );
     return MaterialApp.router(
       title: 'The Human Record',
-      theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: seed)),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: seed,
-          brightness: Brightness.dark,
-        ),
-      ),
+      theme: theme(Brightness.light),
+      darkTheme: theme(Brightness.dark),
+      highContrastTheme: theme(Brightness.light, contrast: 1),
+      highContrastDarkTheme: theme(Brightness.dark, contrast: 1),
       routerDelegate: _router,
       routeInformationParser: const ReaderRouteParser(),
     );

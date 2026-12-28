@@ -5,16 +5,19 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from backend.review.api import router
+from backend.review.session import router as session_router
 
 app = FastAPI(title="The Human Record")
 app.include_router(router)
+app.include_router(session_router)
 
 
 @app.middleware("http")
 async def review_headers(request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith("/internal/"):
+    if request.url.path.startswith(("/internal/", "/review-auth/")):
         response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Request-ID"] = str(uuid4())
     return response
 

@@ -1,0 +1,121 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:http/http.dart' as http;
+
+typedef ReviewObject = Map<String, dynamic>;
+
+ReviewObject object(Object? value) => Map<String, dynamic>.from(value as Map);
+List<ReviewObject> records(Object? value) =>
+    (value as List? ?? []).map(object).toList(growable: false);
+
+String uuid() {
+  final random = Random.secure();
+  final bytes = List.generate(16, (_) => random.nextInt(256));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  final hex = bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+}
+
+class ReviewFailure implements Exception {
+  const ReviewFailure(this.status, this.code);
+  final int status;
+  final String code;
+  bool get unauthorized => status == 401 || status == 403;
+  bool get ambiguous => status == 0 || status >= 500;
+}
+
+class ReviewDetail {
+  ReviewDetail(this.data)
+    : claim = object(data['claim']),
+      refs = object(data['refs']),
+      preview = object(data['preview']),
+      review = object(data['review']);
+
+  final ReviewObject data;
+  final ReviewObject claim;
+  final ReviewObject refs;
+  final ReviewObject preview;
+  final ReviewObject review;
+
+  String get id => claim['claim_id'] as String;
+  int get revision => claim['revision'] as int;
+  String get inputHash => data['input_hash'] as String;
+  String get previewHash => data['preview_hash'] as String;
+  List<String> get blockers => List<String>.from(data['blockers'] as List);
+  bool get requiresSecond => data['requires_second'] == true;
+  ReviewObject? get incident => refs['incident'] == null ? null : object(refs['incident']);
+  List<ReviewObject> get evidence => records(refs['evidence']);
+  List<ReviewObject> get members => records(refs['members']);
+  List<ReviewObject> get suggestions => records(data['matches']);
+  List<ReviewObject> get flags => records(refs['flags']);
+  bool sameInputs(ReviewDetail other) =>
+      revision == other.revision &&
+      inputHash == other.inputHash &&
+      previewHash == other.previewHash;
+  ReviewObject versioned(ReviewObject fields) => {
+    'revision': revision,
+    'input_hash': inputHash,
+    'preview_hash': previewHash,
+    ...fields,
+  };
+}
+
+class ReviewApi {
+  ReviewApi(this.origin, {http.Client? client, this.timeout = const Duration(seconds: 15)})
+    : _client = client ?? http.Client();
+
+  final Uri origin;
+  final http.Client _client;
+  final Duration timeout;
+
+  Future<ReviewObject> _request(String method, String path, {ReviewObject? body, String? key}) async {
+    if (origin.scheme != 'https' || !path.startsWith('/')) {
+      throw const ReviewFailure(503, 'secure_workspace_required');
+    }
+    final request = http.Request(method, origin.resolve(path))
+      ..followRedirects = false
+      ..headers['X-Review-Workspace'] = '1'
+      ..headers['Accept'] = 'application/json';
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(body);
+    }
+    if (key != null) request.headers['Idempotency-Key'] = key;
+    try {
+      final response = await _client.send(request).then(http.Response.fromStream).timeout(timeout);
+      if (response.statusCode == 204) return {};
+      ReviewObject result;
+      try {
+        result = object(jsonDecode(utf8.decode(response.bodyBytes)));
+      } catch (_) {
+        throw ReviewFailure(response.statusCode >= 400 ? response.statusCode : 0, 'invalid_response');
+      }
+      if (response.statusCode != 200) {
+        throw ReviewFailure(response.statusCode, result['detail'] is String ? result['detail'] as String : 'request_failed');
+      }
+      return result;
+    } on ReviewFailure {
+      rethrow;
+    } catch (_) {
+      throw const ReviewFailure(0, 'connection_interrupted');
+    }
+  }
+
+  Future<ReviewObject> session() => _request('GET', '/internal/review-session');
+  Future<ReviewObject> queue([ReviewObject? cursor]) => _request(
+    'GET',
+    Uri(path: '/internal/reviews', queryParameters: cursor?.map((key, value) => MapEntry(key, value.toString()))).toString(),
+  );
+  Future<ReviewDetail> detail(String id) async =>
+      ReviewDetail(await _request('GET', '/internal/reviews/$id'));
+  Future<ReviewObject> write(String path, ReviewObject body, String key) =>
+      _request('POST', '/internal$path', body: body, key: key);
+  Future<ReviewObject> receipt(String key) => _request('GET', '/internal/receipts/$key');
+  Future<void> logout() async {
+    await _request('POST', '/review-auth/logout');
+  }
+  void close() => _client.close();
+}

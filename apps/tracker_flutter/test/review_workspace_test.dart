@@ -171,10 +171,12 @@ Future<void> start(
   await tester.pumpAndSettle();
 }
 
-Finder claimScroll() => find.descendant(
-  of: find.byKey(const PageStorageKey('Claim and preview')),
-  matching: find.byType(Scrollable),
-).first;
+Finder claimScroll() => find
+    .descendant(
+      of: find.byKey(const PageStorageKey('Claim and preview')),
+      matching: find.byType(Scrollable),
+    )
+    .first;
 
 Future<void> claimTop(WidgetTester tester) async {
   tester.state<ScrollableState>(claimScroll()).position.jumpTo(0);
@@ -267,46 +269,53 @@ void main() {
     },
   );
 
-  testWidgets('dirty edits prompt, survive stale revision and clear on revoked session', (tester) async {
-    final fake = FakeReview()..conflict = true;
-    await start(tester, fake);
-    final qualifier = find.byKey(const ValueKey('input-1-qualifier'));
-    await tester.scrollUntilVisible(qualifier, 400, scrollable: claimScroll());
-    await tester.enterText(qualifier, 'updated qualifier');
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Reader'));
-    await tester.pumpAndSettle();
-    expect(find.text('Leave review?'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(fake.writes, 0);
+  testWidgets(
+    'dirty edits prompt, survive stale revision and clear on revoked session',
+    (tester) async {
+      final fake = FakeReview()..conflict = true;
+      await start(tester, fake);
+      final qualifier = find.byKey(const ValueKey('input-1-qualifier'));
+      await tester.scrollUntilVisible(
+        qualifier,
+        400,
+        scrollable: claimScroll(),
+      );
+      await tester.enterText(qualifier, 'updated qualifier');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reader'));
+      await tester.pumpAndSettle();
+      expect(find.text('Leave review?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(fake.writes, 0);
 
-    final save = find.widgetWithText(FilledButton, 'Save draft revision');
-    await tester.scrollUntilVisible(save, 400, scrollable: claimScroll());
-    await tester.tap(save);
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Confirm submission'));
-    await tester.pumpAndSettle();
-    await claimTop(tester);
-    expect(find.text('Claim revision 2'), findsOneWidget);
-    await tester.tap(find.text('Reapply edits'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Reapply'));
-    await tester.pumpAndSettle();
-    final updated = find.byKey(const ValueKey('input-2-qualifier'));
-    await tester.scrollUntilVisible(updated, 400, scrollable: claimScroll());
-    expect(find.text('updated qualifier'), findsOneWidget);
+      final save = find.widgetWithText(FilledButton, 'Save draft revision');
+      await tester.scrollUntilVisible(save, 400, scrollable: claimScroll());
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Confirm submission'));
+      await tester.pumpAndSettle();
+      await claimTop(tester);
+      expect(find.text('Claim revision 2'), findsOneWidget);
+      await tester.tap(find.text('Reapply edits'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reapply'));
+      await tester.pumpAndSettle();
+      final updated = find.byKey(const ValueKey('input-2-qualifier'));
+      await tester.scrollUntilVisible(updated, 400, scrollable: claimScroll());
+      expect(find.text('updated qualifier'), findsOneWidget);
 
-    await tester.tap(find.text('Reader'));
-    await tester.pumpAndSettle();
-    expect(find.text('Leave review?'), findsOneWidget);
-    fake.revoked = true;
-    await tester.pump(const Duration(seconds: 31));
-    await tester.pumpAndSettle();
-    expect(find.text('Leave review?'), findsNothing);
-    expect(find.text('Sign in'), findsOneWidget);
-    expect(find.text('updated qualifier'), findsNothing);
-    expect(fake.writes, 1);
-    await tester.pumpWidget(const SizedBox());
-  });
+      await tester.tap(find.text('Reader'));
+      await tester.pumpAndSettle();
+      expect(find.text('Leave review?'), findsOneWidget);
+      fake.revoked = true;
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+      expect(find.text('Leave review?'), findsNothing);
+      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.text('updated qualifier'), findsNothing);
+      expect(fake.writes, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

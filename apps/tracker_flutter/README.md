@@ -25,7 +25,7 @@ For example, a local web build can select `--dart-define=APP_ENV=demo --dart-def
 
 ## Smoke builds
 
-GitHub Actions runs the shared checks and builds each demo target independently. Green build results show that the app compiles. Device and browser validation belongs to the demo and release checklists.
+GitHub Actions runs the shared checks and builds each demo target independently. The web job also verifies that a staging release build fails when given the production origin. Device and browser validation belongs to the demo and release checklists.
 
 | Target | Workstation or runner | Command and artifact |
 | --- | --- | --- |

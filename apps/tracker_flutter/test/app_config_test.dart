@@ -46,7 +46,10 @@ void main() {
   test('rejects environment typos and origin variations', () {
     expect(() => AppConfig(environment: 'prod'), throwsAssertionError);
     expect(
-      () => AppConfig(environment: 'demo', apiOriginOverride: '${origins['demo']}/v1'),
+      () => AppConfig(
+        environment: 'demo',
+        apiOriginOverride: '${origins['demo']}/v1',
+      ),
       throwsAssertionError,
     );
   });

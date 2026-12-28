@@ -78,28 +78,20 @@ final class ReaderApi implements ReaderSource {
 
   @override
   Future<IncidentPage> page(Map<String, String> filters, String? cursor) =>
-      _get(
-        '/v1/incidents',
-        (json) {
-          final page = IncidentPage.fromJson(json);
-          final ids = page.items.map((item) => item.id).toSet();
-          if (page.items.length > readerPageSize ||
-              ids.length != page.items.length ||
-              ids.any((id) => !isPublicId(id)) ||
-              (page.nextCursor != null &&
-                  (!RegExp(r'^[A-Za-z0-9_-]{1,256}$')
-                          .hasMatch(page.nextCursor!) ||
-                      page.nextCursor == cursor))) {
-            throw const FormatException('Invalid page');
-          }
-          return page;
-        },
-        query: {
-          ...filters,
-          'limit': '$readerPageSize',
-          'cursor': ?cursor,
-        },
-      );
+      _get('/v1/incidents', (json) {
+        final page = IncidentPage.fromJson(json);
+        final ids = page.items.map((item) => item.id).toSet();
+        if (page.items.length > readerPageSize ||
+            ids.length != page.items.length ||
+            ids.any((id) => !isPublicId(id)) ||
+            (page.nextCursor != null &&
+                (!RegExp(r'^[A-Za-z0-9_-]{1,256}$')
+                        .hasMatch(page.nextCursor!) ||
+                    page.nextCursor == cursor))) {
+          throw const FormatException('Invalid page');
+        }
+        return page;
+      }, query: {...filters, 'limit': '$readerPageSize', 'cursor': ?cursor});
 
   @override
   Future<IncidentDetail> detail(String id) async {

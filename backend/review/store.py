@@ -8,6 +8,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from backend.matching.store import ReviewConflict
+from backend.publication.projection import project_claim
 
 
 def json_value(value):
@@ -32,13 +33,14 @@ def candidate(db, claim_id):
     if not claim:
         raise ReviewConflict("claim_not_found")
     policy = db.execute("""
-        SELECT r.version,r.generation FROM evidence.review_policy r JOIN evidence.policy_versions p USING (version)
+        SELECT r.version,r.generation,p.rules FROM evidence.review_policy r JOIN evidence.policy_versions p USING (version)
         WHERE p.approved_at IS NOT NULL AND p.effective_on<=current_date
         """).fetchone()
     if not policy:
         raise ReviewConflict("review_policy_unconfigured")
+    rules = policy.pop("rules")
     incident = db.execute("""
-        SELECT i.incident_id, i.revision, m.claim_revision, p.label AS place
+        SELECT i.incident_id, i.revision, m.claim_revision, i.place_key, p.label AS place
         FROM evidence.incident_claims m JOIN evidence.incidents i USING (incident_id)
         LEFT JOIN evidence.coarse_places p USING (place_key)
         WHERE m.claim_id = %s AND m.closed_by IS NULL AND i.merged_into IS NULL
@@ -50,7 +52,8 @@ def candidate(db, claim_id):
         """, (incident["incident_id"],)).fetchall() if incident else []
     ids = sorted({claim_id, *(m["claim_id"] for m in members)})
     evidence = db.execute("""
-        SELECT e.* FROM evidence.review_evidence e JOIN evidence.latest_claim_revisions c
+        SELECT e.*,v.published_on FROM evidence.review_evidence e JOIN evidence.document_versions v USING (version_id)
+        JOIN evidence.latest_claim_revisions c
           ON (e.claim_id,e.claim_revision) = (c.claim_id,c.revision)
         WHERE e.claim_id = ANY(%s) ORDER BY e.claim_id, e.span_id
         """, (ids,)).fetchall()
@@ -100,6 +103,8 @@ def candidate(db, claim_id):
     preview["support"] = assessment["result"]["support"] if assessment else "unassessed"
     preview["contention"] = assessment["result"]["contention"] if assessment else "unassessed"
     preview["attribution"] = [{k: a[k] for k in ("actor_label", "proposition", "status")} for a in attributions]
+    public, public_blocker = project_claim(claim, preview, evidence, rules, attributions, attribution_links)
+    preview["public_account"] = public
     blockers = []
     if not evidence or any(not e["eligible"] for e in evidence) or any(
         not any(e["claim_id"] == member and e["relationship"] == "supports" for e in evidence) for member in ids
@@ -126,7 +131,7 @@ def candidate(db, claim_id):
         "claim": claim, "refs": refs, "preview": preview, "input_hash": digest(refs),
         "preview_hash": digest(preview), "blockers": blockers, "requires_second": secondary,
         "lifecycle": "retracted" if "retracted_claim" in blockers else "attached" if incident else "unassigned",
-        "publication": "unpublished",
+        "publication": "unpublished", "publication_blocker": public_blocker,
     })
 
 

@@ -49,3 +49,5 @@ A primary approval binds the exact current claims, membership and incident revis
 T11 must recompute `candidate` and `approval_status` inside its publication transaction, verify current publisher authority and enforce all final projection, citation, privacy and pause checks. Each included claim needs eligible approval and the final projection must match approved preview inputs. The T09 preview is an internal claim-level candidate. Final public projection serialization, publication/withdrawal and their cache behavior are T11 deliverables.
 
 Run the backend suite with a disposable PostgreSQL 17 database as documented in the [backend README](../README.md). Tests use synthetic data and an introspection response stub, with the actual restricted reviewer database grants. Live identity-provider validation and credential provisioning require a configured managed provider.
+
+T11 adds publication, emergency withdrawal and the read-only reader projection. See [publication setup](../publication/README.md) for separate reader credentials, editorial metadata, pause controls and reconciliation.

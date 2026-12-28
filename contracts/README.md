@@ -11,4 +11,4 @@ python3 contracts/generate_reader.py
 python3 contracts/generate_reader.py --check
 ```
 
-The check validates fixture shapes, pagination, version and citation references, and quantity fields before comparing generated files. The publication service and live reader integration are later implementation tasks.
+The check validates fixture shapes, pagination, version and citation references, and quantity fields before comparing generated files. T11 implements the [publication service](../backend/publication/README.md) using this contract. Live Flutter reader integration follows in T12.

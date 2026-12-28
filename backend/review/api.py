@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.matching import store as matching
+from backend.publication import store as publication
 from . import auth, store
 from .session import authorization as browser_authorization
 
@@ -147,6 +148,7 @@ def execute(authorization, role, operation, *, entity=None, body=None, key=None,
     if not dsn:
         raise HTTPException(503, "review_unavailable")
     actor = None
+    audit_entity = entity if isinstance(entity, UUID) else None
     try:
         if not authorization or not authorization.startswith("Bearer ") or not 7 < len(authorization) <= 8192:
             raise HTTPException(401, "session_required")
@@ -157,15 +159,16 @@ def execute(authorization, role, operation, *, entity=None, body=None, key=None,
             if body is not None:
                 db.execute("SELECT pg_advisory_xact_lock(%s)", (matching._REVIEW_LOCK,))
             actor = db.execute("""
-                SELECT actor_id, roles, grant_version, expires_at > clock_timestamp() AS active
+                SELECT actor_id, roles, grant_version, expires_at, expires_at > clock_timestamp() AS active
                 FROM evidence.review_principals WHERE subject = %s FOR SHARE
                 """, (subject,)).fetchone()
             if not actor or not actor["active"] or not set(role.split("|")).intersection(actor["roles"]):
                 raise HTTPException(403, "role_required")
+            role = next(r for r in role.split("|") if r in actor["roles"])
             if body is None:
                 result = work(db, actor)
                 if operation == "detail_read":
-                    store.audit(db, actor["actor_id"], role, operation, "evidence_access", entity)
+                    store.audit(db, actor["actor_id"], role, operation, "evidence_access", audit_entity)
                 return result
             request_hash = store.digest({"operation": operation, "entity": entity, "body": body.model_dump(mode="json")})
             receipt = db.execute("""
@@ -180,13 +183,13 @@ def execute(authorization, role, operation, *, entity=None, body=None, key=None,
                        (actor["actor_id"], key, request_hash, role, Jsonb(result)))
             before = {k: v for k, v in body.model_dump(mode="json").items()
                       if k in ("revision", "input_hash", "preview_hash", "expected_decision", "expected_generation",
-                               "expected_grant", "expected_review")}
+                               "expected_grant", "expected_review", "expected_revision", "publication_hash")}
             # Only reference fields and controlled reason codes enter the audit log.
             after = {k: v for k, v in result.items() if k in (
                 "decision_id", "claim_id", "revision", "incident_id", "lineage_id", "assessment_id",
-                "attribution_id", "flag_id", "generation", "grant_version", "actor_id", "incidents", "version")}
+                "attribution_id", "flag_id", "generation", "grant_version", "actor_id", "incidents", "version", "public_id", "state", "paused")}
             store.audit(db, actor["actor_id"], role, operation + ("_" + body.action if hasattr(body, "action") else ""),
-                        body.reason, entity, before, after)
+                        body.reason, audit_entity, before, after)
             return result
     except HTTPException as exc:
         failure = exc
@@ -202,7 +205,7 @@ def execute(authorization, role, operation, *, entity=None, body=None, key=None,
         with psycopg.connect(dsn, connect_timeout=3) as db:
             store.audit(db, actor["actor_id"] if actor else None, ",".join(sorted(actor["roles"])) if actor else None,
                         operation + "_denied",
-                        str(failure.detail), entity)
+                        str(failure.detail), audit_entity)
     except psycopg.Error:
         pass
     raise failure
@@ -216,7 +219,7 @@ def versioned(db, claim_id, body):
 
 @router.get("/review-session")
 def review_session(authorization: Authorization = None):
-    return execute(authorization, "reviewer", "session_check", work=lambda db, actor: {"actor_id": actor["actor_id"]})
+    return execute(authorization, "reviewer", "session_check", work=lambda db, actor: {"actor_id": actor["actor_id"], "roles": actor["roles"]})
 
 
 @router.get("/reviews")
@@ -258,6 +261,8 @@ def detail(claim_id: UUID, authorization: Authorization = None):
     def read(db, actor):
         current = store.candidate(db, claim_id)
         current["review"] = store.approval_status(db, current)
+        current["publication_detail"], _ = publication.inspect(db, current)
+        current["publication"] = current["publication_detail"]["state"]
         current["lineage"] = db.execute("""
             SELECT l.claim_id,l.claim_revision,l.span_id,l.lineage_id,l.origin_id,l.dependency
             FROM evidence.lineage_reviews l JOIN evidence.review_evidence e ON e.lineage_id=l.lineage_id
@@ -304,7 +309,7 @@ def receipt(key: UUID, authorization: Authorization = None):
         if not row:
             raise HTTPException(404, "receipt_not_found")
         return row["result"]
-    return execute(authorization, "reviewer|administrator", "receipt_read", work=read)
+    return execute(authorization, "reviewer|publisher|administrator", "receipt_read", work=read)
 
 
 @router.post("/reviews/{claim_id}/decision")
@@ -424,11 +429,13 @@ def policy(body: Policy, key: Key, authorization: Authorization = None):
             """, (body.version,)).fetchone()
         if not approved:
             raise ValueError("policy_not_approved")
-        return db.execute("""
+        result = db.execute("""
             INSERT INTO evidence.review_policy (version) VALUES (%s)
             ON CONFLICT (singleton) DO UPDATE SET version=excluded.version
             RETURNING version,generation
             """, (body.version,)).fetchone()
+        publication.set_methodology(db, body.version)
+        return result
     return execute(authorization, "administrator", "policy", body=body, key=key, work=write)
 
 
@@ -447,3 +454,65 @@ def access(body: Access, key: Key, authorization: Authorization = None):
             RETURNING actor_id,grant_version
             """, (body.subject, sorted(set(body.roles)), body.expires_at)).fetchone()
     return execute(authorization, "administrator", "access", body=body, key=key, work=write)
+
+
+PublicID = Annotated[str, Field(pattern=r"^r_[a-z0-9]{16}$")]
+
+
+class Publish(Versioned):
+    claim_id: UUID
+    publication_hash: Hash
+    expected_revision: Revision | None
+
+
+class Withdraw(Action):
+    expected_revision: Revision
+
+
+class PublicationPause(Action):
+    paused: bool
+    expected_generation: UUID
+
+
+@router.get("/publications/preview/{claim_id}")
+def publication_preview(claim_id: UUID, authorization: Authorization = None):
+    def read(db, actor):
+        current = store.candidate(db, claim_id)
+        publication_detail, _ = publication.inspect(db, current)
+        return {"claim_id": claim_id, "revision": current["claim"]["revision"],
+                "input_hash": current["input_hash"], "preview_hash": current["preview_hash"],
+                "publication_detail": publication_detail}
+    return execute(authorization, "publisher", "publication_preview", work=read)
+
+
+@router.post("/publications")
+def publish(body: Publish, key: Key, authorization: Authorization = None):
+    return execute(authorization, "publisher", "publish", entity=body.claim_id, body=body,
+                   key=key, work=lambda db, actor: publication.publish(db, body, actor))
+
+
+@router.post("/publications/{public_id}/withdraw")
+def withdraw(public_id: PublicID, body: Withdraw, key: Key, authorization: Authorization = None):
+    return execute(authorization, "publisher|administrator", "withdraw", body=body, key=key,
+                   work=lambda db, actor: publication.withdraw(db, public_id, body.expected_revision),
+                   # The public ID is included in the receipt's request binding.
+                   entity=public_id)
+
+
+@router.get("/publication-control")
+def publication_control(authorization: Authorization = None):
+    return execute(authorization, "administrator", "publication_control", work=lambda db, actor:
+                   db.execute("SELECT paused,generation FROM evidence.publication_control").fetchone())
+
+
+@router.post("/publication-control")
+def publication_pause(body: PublicationPause, key: Key, authorization: Authorization = None):
+    def write(db, actor):
+        row = db.execute("""
+            UPDATE evidence.publication_control SET paused=%s,generation=gen_random_uuid()
+            WHERE generation=%s RETURNING paused,generation
+            """, (body.paused, body.expected_generation)).fetchone()
+        if not row:
+            raise matching.ReviewConflict("publication_control_changed")
+        return row
+    return execute(authorization, "administrator", "publication_pause", body=body, key=key, work=write)

@@ -6,28 +6,50 @@ import 'package:reader_contract/reader_models.dart';
 import 'reader_data.dart';
 
 final class ReaderApi implements ReaderSource {
-  ReaderApi(this.origin, {http.Client? client, this.timeout = const Duration(seconds: 8)})
-      : _client = client ?? http.Client();
+  ReaderApi(
+    this.origin, {
+    http.Client? client,
+    this.timeout = const Duration(seconds: 8),
+  }) : _client = client ?? http.Client();
 
   final Uri origin;
   final http.Client _client;
   final Duration timeout;
 
-  Future<T> _get<T>(String path, T Function(Map<String, Object?>) decode,
-      {Map<String, String>? query}) async {
+  Future<T> _get<T>(
+    String path,
+    T Function(Map<String, Object?>) decode, {
+    Map<String, String>? query,
+  }) async {
     try {
-      final request = http.Request('GET', origin.resolve(path).replace(queryParameters: query))
-        ..followRedirects = false
-        ..headers['Accept'] = 'application/json';
-      final response = await _client.send(request).then(http.Response.fromStream).timeout(timeout);
+      final request =
+          http.Request(
+              'GET',
+              origin.resolve(path).replace(queryParameters: query),
+            )
+            ..followRedirects = false
+            ..headers['Accept'] = 'application/json';
+      final response = await _client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(timeout);
       if (response.statusCode == 401 || response.statusCode == 403) {
-        throw const ReaderFailure('Access expired or restricted. Reconnect to the private demo and retry.');
+        throw const ReaderFailure(
+          'Access expired or restricted. Reconnect to the private demo and retry.',
+        );
       }
-      if (response.bodyBytes.length > 1024 * 1024) throw const FormatException('Response too large');
-      if (response.statusCode != 200 && response.statusCode != 404 && response.statusCode != 410) {
-        throw const ReaderFailure('Current evidence could not be loaded. Check the connection and retry.');
+      if (response.bodyBytes.length > 1024 * 1024) {
+        throw const FormatException('Response too large');
       }
-      final json = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, Object?>;
+      if (response.statusCode != 200 &&
+          response.statusCode != 404 &&
+          response.statusCode != 410) {
+        throw const ReaderFailure(
+          'Current evidence could not be loaded. Check the connection and retry.',
+        );
+      }
+      final json =
+          jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, Object?>;
       if (response.statusCode != 200) {
         final error = ReaderError.fromJson(json);
         if (response.statusCode == 410 && error.code == ErrorCode.withdrawn ||
@@ -40,30 +62,44 @@ final class ReaderApi implements ReaderSource {
     } on ReaderFailure {
       rethrow;
     } on FormatException {
-      throw const ReaderFailure('The current response could not be understood. Update the app or retry.');
+      throw const ReaderFailure(
+        'The current response could not be understood. Update the app or retry.',
+      );
     } on TypeError {
-      throw const ReaderFailure('The current response could not be understood. Update the app or retry.');
+      throw const ReaderFailure(
+        'The current response could not be understood. Update the app or retry.',
+      );
     } catch (_) {
-      throw const ReaderFailure('Current evidence could not be loaded. Check the connection and retry.');
+      throw const ReaderFailure(
+        'Current evidence could not be loaded. Check the connection and retry.',
+      );
     }
   }
 
   @override
-  Future<IncidentPage> page(Map<String, String> filters, String? cursor) => _get(
-    '/v1/incidents',
-    (json) {
-      final page = IncidentPage.fromJson(json);
-      final ids = page.items.map((item) => item.id).toSet();
-      if (page.items.length > readerPageSize || ids.length != page.items.length ||
-          ids.any((id) => !isPublicId(id)) ||
-          (page.nextCursor != null &&
-              (!RegExp(r'^[A-Za-z0-9_-]{1,256}$').hasMatch(page.nextCursor!) || page.nextCursor == cursor))) {
-        throw const FormatException('Invalid page');
-      }
-      return page;
-    },
-    query: {...filters, 'limit': '$readerPageSize', if (cursor != null) 'cursor': cursor},
-  );
+  Future<IncidentPage> page(Map<String, String> filters, String? cursor) =>
+      _get(
+        '/v1/incidents',
+        (json) {
+          final page = IncidentPage.fromJson(json);
+          final ids = page.items.map((item) => item.id).toSet();
+          if (page.items.length > readerPageSize ||
+              ids.length != page.items.length ||
+              ids.any((id) => !isPublicId(id)) ||
+              (page.nextCursor != null &&
+                  (!RegExp(r'^[A-Za-z0-9_-]{1,256}$')
+                          .hasMatch(page.nextCursor!) ||
+                      page.nextCursor == cursor))) {
+            throw const FormatException('Invalid page');
+          }
+          return page;
+        },
+        query: {
+          ...filters,
+          'limit': '$readerPageSize',
+          'cursor': ?cursor,
+        },
+      );
 
   @override
   Future<IncidentDetail> detail(String id) async {
@@ -72,13 +108,16 @@ final class ReaderApi implements ReaderSource {
     }
     return _get('/v1/incidents/$id', (json) {
       final detail = IncidentDetail.fromJson(json);
-      if (detail.summary.id != id) throw const FormatException('Mismatched public ID');
+      if (detail.summary.id != id) {
+        throw const FormatException('Mismatched public ID');
+      }
       return detail;
     });
   }
 
   @override
-  Future<Methodology> methodology() => _get('/v1/methodology', Methodology.fromJson);
+  Future<Methodology> methodology() =>
+      _get('/v1/methodology', Methodology.fromJson);
 
   @override
   void close() => _client.close();

@@ -55,7 +55,11 @@ final class ReaderRouteParser extends RouteInformationParser<ReaderLocation> {
 
 final class ReaderRouter extends RouterDelegate<ReaderLocation>
     with ChangeNotifier, PopNavigatorRouterDelegateMixin<ReaderLocation> {
-  ReaderRouter({required this.environment, required this.source, required this.fixture});
+  ReaderRouter({
+    required this.environment,
+    required this.source,
+    required this.fixture,
+  });
 
   final String environment;
   final ReaderSource source;

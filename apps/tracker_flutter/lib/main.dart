@@ -19,8 +19,11 @@ class TrackerApp extends StatefulWidget {
 }
 
 class _TrackerAppState extends State<TrackerApp> {
-  late final ReaderSource _source = widget.source ??
-      (widget.load == null ? ReaderApi(Uri.parse(widget.config.apiOrigin)) : FixtureReader(widget.load!));
+  late final ReaderSource _source =
+      widget.source ??
+      (widget.load == null
+          ? ReaderApi(Uri.parse(widget.config.apiOrigin))
+          : FixtureReader(widget.load!));
   late final ReaderRouter _router = ReaderRouter(
     environment: widget.config.environment,
     source: _source,

@@ -1,0 +1,7 @@
+name: reader_contract
+description: Generated public reader API types for The Human Record.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: '3.14.4'

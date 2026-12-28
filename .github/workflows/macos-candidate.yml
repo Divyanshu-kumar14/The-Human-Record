@@ -56,7 +56,7 @@ jobs:
           bash macos/build-candidate.sh --smoke
 
   staging:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.private
     runs-on: macos-15
     timeout-minutes: 45
     environment: macos-staging

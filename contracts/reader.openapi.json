@@ -114,7 +114,8 @@
           "label": {"type": "string", "maxLength": 160},
           "publisher": {"type": "string", "maxLength": 100},
           "version_ref": {"type": "string", "maxLength": 80, "description": "Reviewed public reference, never a storage key or internal ID."},
-          "published_on": {"type": ["string", "null"], "format": "date"}
+          "published_on": {"type": ["string", "null"], "format": "date"},
+          "public_url": {"type": ["string", "null"], "maxLength": 512, "pattern": "^https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?!(?:local|localhost|internal|invalid|test)(?:/|$))[a-z]{2,63}(?:/[A-Za-z0-9._~/-]*)?$", "description": "Optional explicitly reviewed public HTTPS link, without credentials, port, query or fragment."}
         }
       },
       "SourceAccount": {

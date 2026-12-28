@@ -289,6 +289,7 @@ final class Citation {
     required this.publisher,
     required this.versionRef,
     required this.publishedOn,
+    this.publicUrl,
   });
 
   final String id;
@@ -296,6 +297,7 @@ final class Citation {
   final String publisher;
   final String versionRef;
   final String? publishedOn;
+  final String? publicUrl;
 
   factory Citation.fromJson(Map<String, Object?> json) {
     _checkKeys(json, const {
@@ -304,13 +306,14 @@ final class Citation {
       'publisher',
       'version_ref',
       'published_on',
-    });
+    }, const {'public_url'});
     return Citation(
       id: json['id'] as String,
       label: json['label'] as String,
       publisher: json['publisher'] as String,
       versionRef: json['version_ref'] as String,
       publishedOn: json['published_on'] == null ? null : json['published_on'] as String,
+      publicUrl: json['public_url'] == null ? null : json['public_url'] as String,
     );
   }
 }
@@ -521,8 +524,8 @@ final class ReaderError {
   }
 }
 
-void _checkKeys(Map<String, Object?> json, Set<String> keys) {
-  if (json.length != keys.length || !keys.every(json.containsKey)) {
+void _checkKeys(Map<String, Object?> json, Set<String> keys, [Set<String> optional = const {}]) {
+  if (!keys.every(json.containsKey) || json.keys.any((key) => !keys.contains(key) && !optional.contains(key))) {
     throw const FormatException('Unexpected fields in the reader response');
   }
 }

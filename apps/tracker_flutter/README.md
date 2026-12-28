@@ -21,11 +21,15 @@ The reader entry point is in `lib/features/reader`. The reviewer module boundary
 | `staging` | `https://staging-api.thehumanrecord.invalid` | Uses its approved staging origin |
 | `production` | `https://api.thehumanrecord.invalid` | Uses its approved production origin |
 
-For example, a local web build can select `--dart-define=APP_ENV=demo --dart-define=API_ORIGIN=http://127.0.0.1:8000`. Update the environment's approved origin in `lib/app/app_config.dart` when its actual service is assigned. The demo reader loads the fictional dataset from [the shared contract](../../contracts/README.md). Staging and production show an unavailable state until the public service is connected.
+Assign the actual environment's approved HTTPS origin in `lib/app/app_config.dart` before deploying. The private demo gateway must restrict both the client and `/v1/*` to approved participants, including native traffic through an approved private network or authenticated gateway. Host the web build and proxy `/v1/*` on the same approved origin. The reader never requests the internal review API or sends review credentials. Keep the API's `Cache-Control: no-store` and `Referrer-Policy: no-referrer` headers through the gateway.
 
 ## Reader demo
 
-Run `flutter run --dart-define=APP_ENV=demo`. Search the public index or filter by area, year, harm, support and contention. Open a record to review each estimate, its qualifiers, source versions and revisions. On web, use `/#/records/r_4q8k3m7p2c9t6d5x` for the disagreement example and `/#/records/r_2j5w7q9h3t6k8m4n` for withdrawal.
+Provision the publication database and methodology using [the publication service](../../backend/publication/README.md) and release approved synthetic records. For local Linux development use `flutter run -d linux --dart-define=APP_ENV=demo --dart-define=API_ORIGIN=http://127.0.0.1:8000`. For the Android emulator use `http://10.0.2.2:8000` in a debug build. For local web, serve the built files and proxy `/v1/*` through a single local origin at `http://127.0.0.1:8000`. The normal app requests only live projections, and a missing or restricted API produces an unavailable state. The fictional contract dataset remains a test fixture.
+
+Search and filter the public index by area, year, harm, support and contention. Requests fetch at most 20 records, using server-bound cursors. Open a record to see estimates separately with reviewed source references, optional approved links and revisions. Deep links use opaque public record IDs returned by the index. A withdrawn ID returns a neutral withdrawn state.
+
+The reader revalidates on navigation, foreground resume and a 20-second foreground probe, including reconnection after an outage. Pending or failed refreshes hide prior records. Only one page and the current detail are retained in memory. Static reading and correction guidance remains available offline. A previously loaded methodology is labeled as unconfirmed when the service cannot validate it.
 
 ## Smoke builds
 

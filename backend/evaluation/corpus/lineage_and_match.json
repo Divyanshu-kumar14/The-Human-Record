@@ -1,0 +1,17 @@
+[
+  {"left":"d01","right":"d02","origin":"shared","match":"same_incident","comparison":"agree","cases":["E01"]},
+  {"left":"d01","right":"d03","origin":"independent","match":"same_incident","comparison":"disputed","cases":["E18"]},
+  {"left":"d01","right":"d04","origin":"unknown","match":"separate_incidents","comparison":"incomparable","cases":["E05"]},
+  {"left":"d05","right":"d06","origin":"shared","match":"same_series","comparison":"different_cutoffs","cases":["E16","E17"]},
+  {"left":"d06","right":"d07","origin":"shared","match":"same_series","comparison":"superseded","cases":["E16"]},
+  {"left":"d07","right":"d08","origin":"shared","match":"same_series","comparison":"retracted","cases":["E19"]},
+  {"left":"h01","right":"h02","origin":"shared","match":"same_incident","comparison":"agree","cases":["E01","E02"]},
+  {"left":"h01","right":"h03","origin":"independent","match":"same_incident","comparison":"disputed","cases":["E18"]},
+  {"left":"h01","right":"h04","origin":"unknown","match":"separate_incidents","comparison":"incomparable","cases":["E05"]},
+  {"left":"h02","right":"h05","origin":"unknown","match":"unresolved","comparison":"unassessed","cases":["E03","E06"]},
+  {"left":"h01","right":"h06","origin":"unknown","match":"different_scopes","comparison":"incomparable","cases":["E16"]},
+  {"left":"h06","right":"h07","origin":"shared","match":"same_series","comparison":"different_cutoffs","cases":["E16","E17"]},
+  {"left":"h07","right":"h08","origin":"shared","match":"same_series","comparison":"superseded","cases":["E16"]},
+  {"left":"h08","right":"h09","origin":"shared","match":"same_series","comparison":"retracted","cases":["E19"]},
+  {"left":"h01","right":"h40","origin":"independent","match":"same_incident","comparison":"agree","cases":["E04"]}
+]

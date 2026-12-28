@@ -52,6 +52,8 @@ After a real RSS source is individually approved, record its configured HTTPS fe
 
 ## Claim extraction
 
+For the demo, use manual drafting and leave the model worker disabled. The current [held-out evaluation](evaluation/README.md#recorded-baseline) measured 73.8% recall against an 80% target.
+
 The ingestion workflow queues an `extract_version` job once it retains screened text. Extraction records an internal candidate revision or a hold reason and links each candidate to exact offsets on the screened version. Subgroups link to their parent count. Each count keeps its reported meaning, and reporting cutoffs stay with their respective aggregate claims. The supported sentence patterns cover screened English fixtures and explicitly worded counts. Other phrasing, ambiguous context, privacy markers and incomplete spans go on hold. Editorial review is required for every candidate.
 
 ### Model worker

@@ -264,7 +264,9 @@ Future<void> claimTop(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('source health routes owner and affected revision', (tester) async {
+  testWidgets('source health routes owner and affected revision', (
+    tester,
+  ) async {
     await start(tester, FakeReview());
     await tester.tap(find.widgetWithText(OutlinedButton, 'Source health'));
     await tester.pumpAndSettle();

@@ -1,0 +1,186 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "The Human Record public reader", "version": "1.0.0"},
+  "paths": {
+    "/v1/incidents": {
+      "get": {
+        "operationId": "listIncidents",
+        "parameters": [
+          {"name": "q", "in": "query", "schema": {"type": "string", "maxLength": 100}},
+          {"name": "region", "in": "query", "schema": {"type": "string", "maxLength": 80}},
+          {"name": "from", "in": "query", "schema": {"type": "string", "format": "date"}},
+          {"name": "to", "in": "query", "schema": {"type": "string", "format": "date"}},
+          {"name": "harm_type", "in": "query", "schema": {"$ref": "#/components/schemas/HarmType"}},
+          {"name": "support", "in": "query", "schema": {"$ref": "#/components/schemas/Support"}},
+          {"name": "contention", "in": "query", "schema": {"$ref": "#/components/schemas/Contention"}},
+          {"name": "cursor", "in": "query", "description": "Opaque continuation for the same filters and ordering.", "schema": {"type": "string", "maxLength": 256}},
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20}}
+        ],
+        "responses": {
+          "200": {"description": "Page of current public incident summaries", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IncidentPage"}}}},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "429": {"$ref": "#/components/responses/RateLimited"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/v1/incidents/{public_id}": {
+      "get": {
+        "operationId": "getIncident",
+        "parameters": [{"name": "public_id", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^r_[a-z0-9]{16}$"}}],
+        "responses": {
+          "200": {"description": "Current sanitized revision", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IncidentDetail"}}}},
+          "404": {"description": "No public revision available for this ID", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReaderError"}}}},
+          "410": {"description": "An earlier public record was withdrawn. No previous payload is returned.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReaderError"}}}},
+          "429": {"$ref": "#/components/responses/RateLimited"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/v1/methodology": {
+      "get": {
+        "operationId": "getMethodology",
+        "responses": {
+          "200": {"description": "Current methodology and coverage disclosure", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Methodology"}}}},
+          "429": {"$ref": "#/components/responses/RateLimited"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "InvalidRequest": {"description": "Invalid filters or cursor", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReaderError"}}}},
+      "RateLimited": {"description": "Read limit exceeded", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReaderError"}}}},
+      "Unavailable": {"description": "Current public data cannot be verified", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReaderError"}}}}
+    },
+    "schemas": {
+      "HarmType": {"type": "string", "enum": ["killed", "injured", "missing", "displaced", "other"]},
+      "Support": {"type": "string", "enum": ["single_origin", "independently_corroborated", "insufficient_evidence", "not_assessed"]},
+      "Contention": {"type": "string", "enum": ["no_conflict_identified", "disputed", "incomparable"]},
+      "DatePrecision": {"type": "string", "enum": ["day", "range", "approximate", "unknown"]},
+      "Population": {"type": "string", "enum": ["civilian", "non_civilian", "mixed", "unspecified"]},
+      "Scope": {"type": "string", "enum": ["incident", "aggregate", "contextual"]},
+      "QuantityKind": {"type": "string", "enum": ["exact", "lower_bound", "upper_bound", "range", "approximate", "unquantified", "none_reported", "not_reported"]},
+      "Comparator": {"type": "string", "enum": ["gte", "gt", "lte", "lt"]},
+      "AttributionStatus": {"type": "string", "enum": ["alleged", "independently_corroborated", "disputed", "insufficient_evidence"]},
+      "ErrorCode": {"type": "string", "enum": ["invalid_request", "not_found", "withdrawn", "rate_limited", "unavailable"]},
+      "EventPeriod": {
+        "type": "object", "additionalProperties": false, "required": ["precision", "start", "end"],
+        "properties": {
+          "precision": {"$ref": "#/components/schemas/DatePrecision"},
+          "start": {"type": ["string", "null"], "format": "date"},
+          "end": {"type": ["string", "null"], "format": "date"}
+        }
+      },
+      "Quantity": {
+        "type": "object", "additionalProperties": false,
+        "required": ["kind", "lower", "upper", "approximate", "comparator", "qualifier"],
+        "properties": {
+          "kind": {"$ref": "#/components/schemas/QuantityKind"},
+          "lower": {"type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991, "description": "People. Null is unknown."},
+          "upper": {"type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991, "description": "People. Null is unknown."},
+          "approximate": {"type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991, "description": "People. Null is unknown."},
+          "comparator": {"anyOf": [{"$ref": "#/components/schemas/Comparator"}, {"type": "null"}]},
+          "qualifier": {"type": ["string", "null"], "maxLength": 240}
+        }
+      },
+      "IncidentSummary": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "title", "region", "event_period", "harm_types", "support_labels", "contention_labels"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^r_[a-z0-9]{16}$"},
+          "title": {"type": "string", "maxLength": 120},
+          "region": {"type": ["string", "null"], "maxLength": 80},
+          "event_period": {"$ref": "#/components/schemas/EventPeriod"},
+          "harm_types": {"type": "array", "items": {"$ref": "#/components/schemas/HarmType"}},
+          "support_labels": {"type": "array", "items": {"$ref": "#/components/schemas/Support"}},
+          "contention_labels": {"type": "array", "items": {"$ref": "#/components/schemas/Contention"}}
+        }
+      },
+      "IncidentPage": {
+        "type": "object", "additionalProperties": false, "required": ["items", "next_cursor", "methodology_version"],
+        "properties": {
+          "items": {"type": "array", "maxItems": 50, "items": {"$ref": "#/components/schemas/IncidentSummary"}},
+          "next_cursor": {"type": ["string", "null"], "maxLength": 256},
+          "methodology_version": {"type": "string", "maxLength": 40}
+        }
+      },
+      "Citation": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "label", "publisher", "version_ref", "published_on"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^c_[a-z0-9]{16}$"},
+          "label": {"type": "string", "maxLength": 160},
+          "publisher": {"type": "string", "maxLength": 100},
+          "version_ref": {"type": "string", "maxLength": 80, "description": "Reviewed public reference, never a storage key or internal ID."},
+          "published_on": {"type": ["string", "null"], "format": "date"}
+        }
+      },
+      "SourceAccount": {
+        "type": "object", "additionalProperties": false,
+        "required": ["harm_type", "population", "scope", "reporting_period", "reported", "support", "contention", "explanation", "reviewed_on", "citation_ids"],
+        "properties": {
+          "harm_type": {"$ref": "#/components/schemas/HarmType"},
+          "population": {"$ref": "#/components/schemas/Population"},
+          "scope": {"$ref": "#/components/schemas/Scope"},
+          "reporting_period": {"$ref": "#/components/schemas/EventPeriod"},
+          "reported": {"$ref": "#/components/schemas/Quantity"},
+          "support": {"$ref": "#/components/schemas/Support"},
+          "contention": {"$ref": "#/components/schemas/Contention"},
+          "explanation": {"type": "string", "maxLength": 320},
+          "reviewed_on": {"type": "string", "format": "date"},
+          "citation_ids": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^c_[a-z0-9]{16}$"}}
+        }
+      },
+      "Attribution": {
+        "type": "object", "additionalProperties": false, "required": ["label", "status", "citation_ids"],
+        "properties": {
+          "label": {"type": "string", "maxLength": 120},
+          "status": {"$ref": "#/components/schemas/AttributionStatus"},
+          "citation_ids": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^c_[a-z0-9]{16}$"}}
+        }
+      },
+      "RevisionNote": {
+        "type": "object", "additionalProperties": false, "required": ["revision", "published_on", "note"],
+        "properties": {
+          "revision": {"type": "integer", "minimum": 1},
+          "published_on": {"type": "string", "format": "date"},
+          "note": {"type": "string", "maxLength": 240}
+        }
+      },
+      "IncidentDetail": {
+        "type": "object", "additionalProperties": false,
+        "required": ["summary", "revision", "methodology_version", "description", "accounts", "attributions", "citations", "history"],
+        "properties": {
+          "summary": {"$ref": "#/components/schemas/IncidentSummary"},
+          "revision": {"type": "integer", "minimum": 1},
+          "methodology_version": {"type": "string", "maxLength": 40},
+          "description": {"type": "string", "maxLength": 600},
+          "accounts": {"type": "array", "items": {"$ref": "#/components/schemas/SourceAccount"}},
+          "attributions": {"type": "array", "items": {"$ref": "#/components/schemas/Attribution"}},
+          "citations": {"type": "array", "items": {"$ref": "#/components/schemas/Citation"}},
+          "history": {"type": "array", "items": {"$ref": "#/components/schemas/RevisionNote"}}
+        }
+      },
+      "Methodology": {
+        "type": "object", "additionalProperties": false, "required": ["version", "coverage", "inclusion", "independence", "limitations", "updates"],
+        "properties": {
+          "version": {"type": "string", "maxLength": 40},
+          "coverage": {"type": "string", "maxLength": 500},
+          "inclusion": {"type": "string", "maxLength": 500},
+          "independence": {"type": "string", "maxLength": 500},
+          "limitations": {"type": "string", "maxLength": 500},
+          "updates": {"type": "string", "maxLength": 500}
+        }
+      },
+      "ReaderError": {
+        "type": "object", "additionalProperties": false, "required": ["code", "request_id"],
+        "properties": {
+          "code": {"$ref": "#/components/schemas/ErrorCode"},
+          "request_id": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$"}
+        }
+      }
+    }
+  }
+}

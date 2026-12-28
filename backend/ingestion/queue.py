@@ -1,6 +1,7 @@
 from random import randint
 
 import psycopg
+from psycopg import sql
 from psycopg.rows import dict_row
 
 from .feed import IngestionError, fetch_feed, parse_feed
@@ -44,11 +45,12 @@ def claim_poll(db):
         """, {"attempts": MAX_ATTEMPTS}).fetchone()
 
 
-def lock_lease(db, job):
-    if not db.execute("""
-        SELECT job_id FROM evidence.jobs WHERE job_id = %s AND state = 'running' AND lease_token = %s
+def lock_lease(db, job, *, extraction=False):
+    table = sql.Identifier("evidence", "extraction_jobs" if extraction else "jobs")
+    if not db.execute(sql.SQL("""
+        SELECT job_id FROM {} WHERE job_id = %s AND state = 'running' AND lease_token = %s
             AND lease_until > clock_timestamp() FOR UPDATE
-        """, (job["job_id"], job["lease_token"])).fetchone():
+        """).format(table), (job["job_id"], job["lease_token"])).fetchone():
         raise IngestionError("lease_lost")
 
 
@@ -68,12 +70,13 @@ def record_health(db, source, outcome: str):
         enqueue(db, "review_source", source, f"health:{source['source_id']}:{transition['revision']}", reason=outcome)
 
 
-def finish(db, job, state: str, error: str | None = None, delay: int = 0):
-    db.execute("""
-        UPDATE evidence.jobs SET state = %s, lease_until = NULL, lease_token = NULL,
+def finish(db, job, state: str, error: str | None = None, delay: int = 0, *, extraction=False):
+    table = sql.Identifier("evidence", "extraction_jobs" if extraction else "jobs")
+    db.execute(sql.SQL("""
+        UPDATE {} SET state = %s, lease_until = NULL, lease_token = NULL,
             last_error = %s, next_attempt_at = now() + make_interval(secs => %s)
         WHERE job_id = %s AND lease_token = %s
-        """, (state, error, delay, job["job_id"], job["lease_token"]))
+        """).format(table), (state, error, delay, job["job_id"], job["lease_token"]))
 
 
 def work_once(dsn: str) -> str:

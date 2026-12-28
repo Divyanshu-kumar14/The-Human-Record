@@ -189,20 +189,8 @@ def record_feed_items(db, source, items):
             enqueue(db, "screen_version", source, f"screen:{version_id}:{generation}", version_id, "screening_required")
 
 
-def extraction_text(db, job_id: int):
-    row = db.execute("""
-        SELECT j.version_id, p.normalized_text, s.external_processing_allowed FROM evidence.jobs j
-        JOIN evidence.source_registry s ON s.source_id = j.source_id AND s.ingestion_generation = j.generation
-        JOIN evidence.ingestion_observations o ON (o.version_id, o.generation) = (j.version_id, j.generation)
-        JOIN evidence.document_versions v ON v.version_id = j.version_id
-        JOIN evidence.documents d ON d.document_id = v.document_id AND d.source_id = s.source_id
-            AND d.latest_version_id = j.version_id
-        JOIN evidence.document_version_content p ON p.version_id = j.version_id
-        WHERE j.job_id = %s AND j.kind = 'extract_version' AND j.state IN ('pending', 'running')
-          AND s.state = 'active' AND s.retention_class = 'internal' AND o.screening = 'screened'
-          AND NOT d.citation_unavailable AND p.normalized_text IS NOT NULL
-          AND o.screened_at > now() - make_interval(days => s.retention_days)
-        """, (job_id,)).fetchone()
+def extraction_text(db, job_id: int, *, manual: bool = False):
+    row = db.execute("SELECT * FROM evidence.screened_extraction_input(%s, %s)", (job_id, manual)).fetchone()
     if row is None:
         raise IngestionError("extraction_disallowed")
     return row

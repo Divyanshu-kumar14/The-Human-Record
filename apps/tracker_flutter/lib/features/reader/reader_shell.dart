@@ -31,7 +31,12 @@ class ReaderShell extends StatefulWidget {
 
 class _ReaderShellState extends State<ReaderShell> {
   final _search = TextEditingController();
-  late Future<ReaderData>? _request = widget.load?.call();
+  late Future<ReaderData>? _request = _load();
+
+  Future<ReaderData>? _load() => switch (widget.load) {
+    final load? => Future.sync(load),
+    null => null,
+  };
   String _query = '';
   String? _region;
   int? _year;
@@ -206,11 +211,16 @@ class _ReaderShellState extends State<ReaderShell> {
         beforeTitle: page == ReaderPage.detail ? back : null,
         children: [
           const Text('Current evidence could not be loaded.'),
-          if (widget.load case final load?)
+          if (widget.load != null)
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: TextButton(
-                onPressed: () => setState(() => _request = load()),
+                onPressed: () {
+                  final request = _load();
+                  setState(() {
+                    _request = request;
+                  });
+                },
                 child: const Text('Try again'),
               ),
             ),

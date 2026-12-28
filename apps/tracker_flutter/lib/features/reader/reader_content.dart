@@ -81,7 +81,7 @@ class ReaderScrollPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SingleChildScrollView(
-    key: storageKey == null ? null : PageStorageKey(storageKey),
+    key: storageKey == null ? null : PageStorageKey<String>(storageKey!),
     padding: const EdgeInsets.all(20),
     child: Center(
       child: ConstrainedBox(

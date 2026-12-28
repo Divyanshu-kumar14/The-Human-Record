@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tracker_flutter/app/app_config.dart';
 import 'package:tracker_flutter/features/reader/reader_content.dart';
 import 'package:tracker_flutter/features/reader/reader_data.dart';
-import 'package:tracker_flutter/features/reader/reader_route.dart';
 import 'package:tracker_flutter/main.dart';
 
 const _first = 'r_4q8k3m7p2c9t6d5x';
@@ -32,8 +31,8 @@ Future<void> _start(
 );
 
 Future<void> _route(WidgetTester tester, String path) async {
-  final router = tester.widget<Router<ReaderLocation>>(
-    find.byType(Router<ReaderLocation>),
+  final router = tester.widget<Router<Object>>(
+    find.byWidgetPredicate((widget) => widget is Router<Object>),
   );
   final provider =
       router.routeInformationProvider! as PlatformRouteInformationProvider;
@@ -81,8 +80,7 @@ void main() {
     expect(find.text('Public records'), findsOneWidget);
     expect(find.text('What sources report'), findsOneWidget);
 
-    final detail = find.byKey(const PageStorageKey('detail-$_first'));
-    await tester.drag(detail, const Offset(0, -650));
+    await tester.ensureVisible(find.text('Sources and versions'));
     await tester.pumpAndSettle();
     expect(find.text('Sources and versions').hitTestable(), findsOneWidget);
     expect(

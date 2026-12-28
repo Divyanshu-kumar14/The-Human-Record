@@ -178,6 +178,10 @@ class IngestionTests(unittest.TestCase):
         self.db.commit()
         with patch.object(queue, "fetch_feed", return_value=RSS):
             self.assertEqual(queue.work_once(self.dsn), "done")
+        self.assertEqual(self.db.execute("""
+            SELECT success FROM evidence.fetch_attempts WHERE job_id=%s ORDER BY completed_at
+            """, (abandoned["job_id"],)).fetchall(),
+            [{"success": False}, {"success": False}, {"success": True}])
         self.assertEqual(len(self.jobs("screen_version")), 1)
         self.assertEqual(self.jobs("extract_version"), [])
         self.assertEqual(queue.schedule(self.db), 0)

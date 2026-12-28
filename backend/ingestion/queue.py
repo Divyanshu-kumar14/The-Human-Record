@@ -1,4 +1,5 @@
 from random import randint
+from time import monotonic
 
 import psycopg
 from psycopg import sql
@@ -99,8 +100,19 @@ def work_once(dsn: str) -> str:
                 """, (source["source_id"],)).fetchone():
                 raise IngestionError("poll_not_due", retryable=True)
 
-        items = parse_feed(fetch_feed(source["feed_url"], source["approved_hosts"],
-                                     source["allowed_content_types"], max_payload(source)))
+        started = monotonic()
+        success = False
+        try:
+            items = parse_feed(fetch_feed(source["feed_url"], source["approved_hosts"],
+                                         source["allowed_content_types"], max_payload(source)))
+            success = True
+        finally:
+            elapsed_ms = round((monotonic() - started) * 1000)
+            with psycopg.connect(dsn) as db:
+                db.execute("""
+                    INSERT INTO evidence.fetch_attempts (lease_token, job_id, attempt, success, latency_ms)
+                    VALUES (%s, %s, %s, %s, %s)
+                    """, (job["lease_token"], job["job_id"], job["attempt_count"], success, elapsed_ms))
         with psycopg.connect(dsn, row_factory=dict_row) as db:
             source = load_source(db, job["source_id"])
             lock_lease(db, job)
@@ -139,7 +151,8 @@ def replay(db, job_id: int) -> bool:
     if source["state"] != "active" or source["connector_type"] != "rss":
         return False
     return bool(db.execute("""
-        UPDATE evidence.jobs j SET state = 'pending', attempt_count = 0, next_attempt_at = now(), last_error = NULL
+        UPDATE evidence.jobs j SET state = 'pending', attempt_count = 0, next_attempt_at = now(),
+            enqueued_at = clock_timestamp(), last_error = NULL
         WHERE j.job_id = %s AND j.kind = 'poll_source' AND j.state = 'dead' AND j.generation = %s
           AND NOT EXISTS (SELECT 1 FROM evidence.jobs other WHERE other.source_id = j.source_id
               AND other.kind = 'poll_source' AND other.state IN ('pending', 'running'))

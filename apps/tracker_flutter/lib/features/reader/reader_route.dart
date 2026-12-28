@@ -13,7 +13,7 @@ final class ReaderLocation {
     final segments = uri.pathSegments;
     if (segments.length == 2 &&
         segments.first == 'records' &&
-        _publicId.hasMatch(segments.last)) {
+        isPublicId(segments.last)) {
       return ReaderLocation(ReaderPage.detail, segments.last);
     }
     return ReaderLocation(switch (uri.path) {
@@ -24,8 +24,6 @@ final class ReaderLocation {
       _ => ReaderPage.missing,
     });
   }
-
-  static final _publicId = RegExp(r'^r_[a-z0-9]{16}$');
 
   final ReaderPage page;
   final String? publicId;
@@ -57,10 +55,15 @@ final class ReaderRouteParser extends RouteInformationParser<ReaderLocation> {
 
 final class ReaderRouter extends RouterDelegate<ReaderLocation>
     with ChangeNotifier, PopNavigatorRouterDelegateMixin<ReaderLocation> {
-  ReaderRouter({required this.environment, required this.load});
+  ReaderRouter({
+    required this.environment,
+    required this.source,
+    required this.fixture,
+  });
 
   final String environment;
-  final ReaderLoader? load;
+  final ReaderSource source;
+  final bool fixture;
 
   @override
   final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -121,7 +124,8 @@ final class ReaderRouter extends RouterDelegate<ReaderLocation>
           child: ReaderShell(
             environment: environment,
             location: _location,
-            load: load,
+            source: source,
+            fixture: fixture,
             open: (location) {
               Router.navigate(context, () => _open(location));
             },

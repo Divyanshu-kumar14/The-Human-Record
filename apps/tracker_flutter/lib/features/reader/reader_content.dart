@@ -1,5 +1,31 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_contract/reader_models.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+Uri? safeCitationUrl(String? value) {
+  if (value == null ||
+      value.length > 512 ||
+      !RegExp(
+        r'^https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?!(?:local|localhost|internal|invalid|test)(?:/|$))[a-z]{2,63}(?:/[A-Za-z0-9._~/-]*)?$',
+      ).hasMatch(value)) {
+    return null;
+  }
+  final uri = Uri.tryParse(value);
+  return uri != null && uri.toString() == value ? uri : null;
+}
+
+Future<void> _openCitation(BuildContext context, Uri uri) async {
+  try {
+    if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+  } catch (_) {
+    // Show a neutral failure if there is no browser or opening is blocked.
+  }
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Unable to open the source link.')),
+    );
+  }
+}
 
 String harmLabel(HarmType value) => switch (value) {
   HarmType.killed => 'Deaths',
@@ -71,6 +97,7 @@ class ReaderScrollPage extends StatelessWidget {
     required this.children,
     this.beforeTitle,
     this.storageKey,
+    this.controller,
     super.key,
   });
 
@@ -78,9 +105,11 @@ class ReaderScrollPage extends StatelessWidget {
   final List<Widget> children;
   final Widget? beforeTitle;
   final String? storageKey;
+  final ScrollController? controller;
 
   @override
   Widget build(BuildContext context) => SingleChildScrollView(
+    controller: controller,
     key: storageKey == null ? null : PageStorageKey<String>(storageKey!),
     padding: const EdgeInsets.all(20),
     child: Center(
@@ -190,9 +219,19 @@ class IncidentContent extends StatelessWidget {
         for (final citation in detail.citations)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Text(
-              '${citation.label}\n${citation.publisher} · ${citation.versionRef}'
-              '${citation.publishedOn == null ? '' : ' · ${citation.publishedOn}'}',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${citation.label}\n${citation.publisher} · ${citation.versionRef}'
+                  '${citation.publishedOn == null ? '' : ' · ${citation.publishedOn}'}',
+                ),
+                if (safeCitationUrl(citation.publicUrl) case final uri?)
+                  TextButton(
+                    onPressed: () => _openCitation(context, uri),
+                    child: Text('Open source · ${uri.host}'),
+                  ),
+              ],
             ),
           ),
         _heading(context, 'Revision history'),
@@ -216,9 +255,16 @@ class IncidentContent extends StatelessWidget {
 }
 
 class MethodologyContent extends StatelessWidget {
-  const MethodologyContent({required this.methodology, super.key});
+  const MethodologyContent({
+    required this.methodology,
+    required this.current,
+    required this.retry,
+    super.key,
+  });
 
   final Methodology? methodology;
+  final bool current;
+  final VoidCallback retry;
 
   @override
   Widget build(BuildContext context) {
@@ -230,8 +276,22 @@ class MethodologyContent extends StatelessWidget {
         Text(
           version == null
               ? 'The current methodology version is unavailable.'
-              : 'Version ${version.version}',
+              : current
+              ? 'Version ${version.version}'
+              : 'Previously loaded version ${version.version} · Current version unconfirmed',
         ),
+        if (!current) ...[
+          const Text(
+            'Reports describe source estimates separately. Coverage is incomplete and counts may be uncertain. Current evidence and revisions require a connection.',
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: retry,
+              child: const Text('Refresh methodology'),
+            ),
+          ),
+        ],
         for (final (label, value) in [
           ('Coverage', version?.coverage),
           ('Inclusion', version?.inclusion),

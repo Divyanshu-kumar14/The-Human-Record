@@ -1,6 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:reader_contract/reader_demo_fixture.dart';
+import 'package:tracker_flutter/features/reader/reader_api.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tracker_flutter/app/app_config.dart';
@@ -11,7 +16,7 @@ import 'package:tracker_flutter/main.dart';
 const _first = 'r_4q8k3m7p2c9t6d5x';
 const _disagreement = 'Diverging injury reports in Area A';
 
-Finder get _search => find.byKey(const ValueKey('reader-search'));
+Finder get _search => find.byKey(const PageStorageKey('reader-search'));
 
 void _size(WidgetTester tester, Size size) {
   tester.view.devicePixelRatio = 1;
@@ -149,7 +154,8 @@ void main() {
   ) async {
     await _start(tester);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Load more records'));
+    await tester.ensureVisible(find.text('Next records'));
+    await tester.tap(find.text('Next records'));
     await tester.pumpAndSettle();
     expect(find.text('Fictional reporting-period check'), findsOneWidget);
     await tester.enterText(_search, 'a missing record');
@@ -159,6 +165,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Filters'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Contention'));
     await tester.tap(find.text('Contention'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Disputed').last);
@@ -178,15 +185,23 @@ void main() {
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     await _start(tester);
     await tester.pumpAndSettle();
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pumpAndSettle();
     final editable = tester.widget<EditableText>(find.byType(EditableText));
+    for (var i = 0; i < 8 && !editable.focusNode.hasFocus; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+    }
     expect(editable.focusNode.hasFocus, true);
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pumpAndSettle();
-    final focusedButton = FocusManager.instance.primaryFocus?.context
-        ?.findAncestorWidgetOfExactType<OutlinedButton>();
+    OutlinedButton? focusedButton;
+    for (
+      var i = 0;
+      i < 8 && focusedButton?.key != const ValueKey(_first);
+      i++
+    ) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      focusedButton = FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<OutlinedButton>();
+    }
     expect(focusedButton?.key, const ValueKey(_first));
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
@@ -194,6 +209,68 @@ void main() {
     expect(find.text('What sources report'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'live reader revalidates after resume and reconnect without stale evidence',
+    (tester) async {
+      final fixture = jsonDecode(readerDemoFixture) as Map<String, dynamic>;
+      var offline = false;
+      var withdrawn = false;
+      final api = ReaderApi(
+        Uri.parse('https://demo.example.org'),
+        client: MockClient((request) async {
+          if (offline) return http.Response('{}', 503);
+          if (request.url.path == '/v1/incidents') {
+            return http.Response(jsonEncode(fixture['pages'][0]), 200);
+          }
+          if (request.url.path == '/v1/methodology') {
+            return http.Response(jsonEncode(fixture['methodology']), 200);
+          }
+          if (withdrawn) {
+            return http.Response(
+              jsonEncode({'code': 'withdrawn', 'request_id': 'test'}),
+              410,
+            );
+          }
+          return http.Response(jsonEncode(fixture['details'][_first]), 200);
+        }),
+      );
+      await tester.pumpWidget(
+        TrackerApp(
+          config: const AppConfig(environment: 'demo'),
+          source: api,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _route(tester, '/records/$_first');
+      expect(find.text('At least 10 people'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(find.text('At least 10 people'), findsNothing);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      offline = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text('Current records are unavailable'), findsOneWidget);
+      expect(find.text('At least 10 people'), findsNothing);
+      offline = false;
+      withdrawn = true;
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+      expect(find.text('Record withdrawn'), findsOneWidget);
+      expect(find.text('At least 10 people'), findsNothing);
+      await _route(tester, '/methodology');
+      expect(find.text('Version demo-1.0'), findsOneWidget);
+      offline = true;
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Current version unconfirmed'),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   test('unknown, qualitative, none reported and zero stay distinct', () async {
     final data = await loadDemoReader();

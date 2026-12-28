@@ -92,10 +92,12 @@ def incidents(request: Request):
         if key in values:
             clauses.append(f"payload#>'{{summary,{field}}}' ? %s")
             args.append(values[key])
-    for key, field, op in (("from", "end", ">="), ("to", "start", "<=")):
-        if key in values:
-            clauses.append(f"payload#>>'{{summary,event_period,{field}}}' {op} %s")
-            args.append(values[key])
+    if "from" in values:
+        clauses.append("COALESCE(payload#>>'{summary,event_period,end}',payload#>>'{summary,event_period,start}') >= %s")
+        args.append(values["from"])
+    if "to" in values:
+        clauses.append("payload#>>'{summary,event_period,start}' <= %s")
+        args.append(values["to"])
 
     def fetch(db):
         method = db.execute("SELECT payload FROM reader.methodology").fetchone()

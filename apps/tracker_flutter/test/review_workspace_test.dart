@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tracker_flutter/app/api_compatibility.dart';
 import 'package:tracker_flutter/features/review/review_api.dart';
 import 'package:tracker_flutter/features/review/review_editor.dart';
 import 'package:tracker_flutter/features/review/review_workspace.dart';
@@ -117,7 +118,7 @@ class FakeReview {
     Uri.parse('https://record.example'),
     client: MockClient((request) async {
       expect(request.headers['x-review-workspace'], '1');
-      expect(request.headers['x-tracker-build'], '2');
+      expect(request.headers['x-tracker-build'], trackerBuild);
       expect(request.headers['x-tracker-environment'], 'demo');
       if (rolledBack) {
         expect(request.url.path, '/internal/v1/review-session');

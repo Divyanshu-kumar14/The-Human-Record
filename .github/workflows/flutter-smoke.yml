@@ -114,6 +114,20 @@ jobs:
             exit 1
           fi
       - run: flutter build ${{ matrix.build }} --no-pub --dart-define=APP_ENV=demo
+      - name: Verify Android bundle signing and release manifest
+        if: matrix.target == 'android'
+        env:
+          ANDROID_APP_LINK_HOST: app-links.invalid
+          ANDROID_KEY_ALIAS: disposable-ci
+          ANDROID_STORE_PASSWORD: disposable-ci
+          ANDROID_KEY_PASSWORD: disposable-ci
+        run: |
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/disposable-ci.p12"
+          trap 'rm -f "$ANDROID_KEYSTORE" build/app/outputs/bundle/release/app-release.aab' EXIT
+          keytool -genkeypair -noprompt -keystore "$ANDROID_KEYSTORE" -storetype PKCS12 \
+            -storepass:env ANDROID_STORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Disposable Android CI'
+          bash android/build-candidate.sh demo
       - if: matrix.target == 'linux'
         run: tar -czf build/linux-smoke.tar.gz -C build/linux/x64/release bundle
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

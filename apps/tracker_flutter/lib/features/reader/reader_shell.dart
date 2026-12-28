@@ -55,11 +55,15 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
   String get _query => _search.text.trim();
   String get _region => _area.text.trim();
   String get _date => _year.text.trim();
-  bool get _validYear => _date.isEmpty || RegExp(r'^\d{4}$').hasMatch(_date) && _date != '0000';
+  bool get _validYear =>
+      _date.isEmpty || RegExp(r'^\d{4}$').hasMatch(_date) && _date != '0000';
   Map<String, String> get _filters => {
     if (_query.isNotEmpty) 'q': _query,
     if (_region.isNotEmpty) 'region': _region,
-    if (_date.isNotEmpty && _validYear) ...{'from': '$_date-01-01', 'to': '$_date-12-31'},
+    if (_date.isNotEmpty && _validYear) ...{
+      'from': '$_date-01-01',
+      'to': '$_date-12-31',
+    },
     if (_harm != null) 'harm_type': _harm!.wireValue,
     if (_support != null) 'support': _support!.wireValue,
     if (_contention != null) 'contention': _contention!.wireValue,
@@ -92,7 +96,8 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
     _methodRequest = null;
     if (!_active) return;
     final page = widget.location.page;
-    if ((page == ReaderPage.records || page == ReaderPage.detail) && _validYear) {
+    if ((page == ReaderPage.records || page == ReaderPage.detail) &&
+        _validYear) {
       _pageRequest = widget.source.page(_filters, _cursor);
     }
     if (page == ReaderPage.detail) {
@@ -101,7 +106,9 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
     if (page == ReaderPage.methodology) {
       late final Future<Methodology> request;
       request = widget.source.methodology().then((value) {
-        if (mounted && identical(_methodRequest, request)) _lastMethodology = value;
+        if (mounted && identical(_methodRequest, request)) {
+          _lastMethodology = value;
+        }
         return value;
       });
       _methodRequest = request;
@@ -118,7 +125,8 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
     });
   }
 
-  void _open(ReaderPage page, [String? id]) => widget.open(ReaderLocation(page, id));
+  void _open(ReaderPage page, [String? id]) =>
+      widget.open(ReaderLocation(page, id));
 
   void _filter(VoidCallback change, {bool debounce = false}) => setState(() {
     change();
@@ -127,7 +135,10 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
     if (debounce && !widget.fixture) {
       _filterTimer?.cancel();
       _pageRequest = null;
-      _filterTimer = Timer(const Duration(milliseconds: 250), () => setState(_refresh));
+      _filterTimer = Timer(
+        const Duration(milliseconds: 250),
+        () => setState(_refresh),
+      );
     } else {
       _refresh();
     }
@@ -211,7 +222,11 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
                       vertical: 6,
                     ),
                     child: Text(
-                      demo ? (widget.fixture ? 'Demo build · Fictional records' : 'Private demo · Reviewed records') : 'Staging build',
+                      demo
+                          ? (widget.fixture
+                                ? 'Demo build · Fictional records'
+                                : 'Private demo · Reviewed records')
+                          : 'Staging build',
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -234,9 +249,7 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
                         ),
                         const VerticalDivider(width: 1),
                       ],
-                      Expanded(
-                        child: _body(split),
-                      ),
+                      Expanded(child: _body(split)),
                     ],
                   ),
                 ),
@@ -284,8 +297,13 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
       return FutureBuilder<Methodology>(
         future: _methodRequest,
         builder: (context, snapshot) => MethodologyContent(
-          methodology: snapshot.connectionState == ConnectionState.done ? snapshot.data ?? _lastMethodology : _lastMethodology,
-          current: _active && snapshot.connectionState == ConnectionState.done && snapshot.hasData,
+          methodology: snapshot.connectionState == ConnectionState.done
+              ? snapshot.data ?? _lastMethodology
+              : _lastMethodology,
+          current:
+              _active &&
+              snapshot.connectionState == ConnectionState.done &&
+              snapshot.hasData,
           retry: _retry,
         ),
       );
@@ -294,54 +312,98 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
       future: _pageRequest,
       builder: (context, index) {
         final content = page == ReaderPage.records
-            ? const ReaderScrollPage(title: 'Select a record', children: [Text('Open a record to review its reports, sources and revisions.')])
+            ? const ReaderScrollPage(
+                title: 'Select a record',
+                children: [
+                  Text(
+                    'Open a record to review its reports, sources and revisions.',
+                  ),
+                ],
+              )
             : FutureBuilder<IncidentDetail>(
                 future: _detailRequest,
-                builder: (context, snapshot) => _record(snapshot, split ? null : back),
+                builder: (context, snapshot) =>
+                    _record(snapshot, split ? null : back),
               );
         if (!split) return page == ReaderPage.records ? _index(index) : content;
-        return Row(children: [
-          SizedBox(width: 340, child: _index(index)),
-          const VerticalDivider(width: 1),
-          Expanded(child: content),
-        ]);
+        return Row(
+          children: [
+            SizedBox(width: 340, child: _index(index)),
+            const VerticalDivider(width: 1),
+            Expanded(child: content),
+          ],
+        );
       },
     );
   }
 
   Widget _record(AsyncSnapshot<IncidentDetail> snapshot, Widget? back) {
     if (_active && snapshot.connectionState == ConnectionState.waiting) {
-      return const Center(child: CircularProgressIndicator(semanticsLabel: 'Loading record'));
+      return const Center(
+        child: CircularProgressIndicator(semanticsLabel: 'Loading record'),
+      );
     }
     if (_active && snapshot.connectionState == ConnectionState.done) {
       if (snapshot.data case final detail?) {
-        return IncidentContent(detail: detail, back: back, openCorrections: () => _open(ReaderPage.corrections));
+        return IncidentContent(
+          detail: detail,
+          back: back,
+          openCorrections: () => _open(ReaderPage.corrections),
+        );
       }
       final error = snapshot.error;
       if (error is ReaderFailure && error.code == ErrorCode.withdrawn) {
-        return ReaderScrollPage(title: 'Record withdrawn', beforeTitle: back, children: const [Text('This record has been withdrawn from public access.')]);
+        return ReaderScrollPage(
+          title: 'Record withdrawn',
+          beforeTitle: back,
+          children: const [
+            Text('This record has been withdrawn from public access.'),
+          ],
+        );
       }
       if (error is ReaderFailure && error.code == ErrorCode.notFound) {
-        return ReaderScrollPage(title: 'Record unavailable', beforeTitle: back, children: const []);
+        return ReaderScrollPage(
+          title: 'Record unavailable',
+          beforeTitle: back,
+          children: const [],
+        );
       }
     }
-    return ReaderScrollPage(title: 'Current records are unavailable', beforeTitle: back, children: _unavailable(snapshot.error));
+    return ReaderScrollPage(
+      title: 'Current records are unavailable',
+      beforeTitle: back,
+      children: _unavailable(snapshot.error),
+    );
   }
 
   List<Widget> _unavailable(Object? error) => [
-    Text(error is ReaderFailure ? error.message : 'Current evidence could not be loaded.'),
-    Align(alignment: AlignmentDirectional.centerStart, child: TextButton(onPressed: _active ? _retry : null, child: const Text('Try again'))),
+    Text(
+      error is ReaderFailure
+          ? error.message
+          : 'Current evidence could not be loaded.',
+    ),
+    Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: TextButton(
+        onPressed: _active ? _retry : null,
+        child: const Text('Try again'),
+      ),
+    ),
   ];
 
   Widget _index(AsyncSnapshot<IncidentPage> snapshot) {
-    final page = _active && snapshot.connectionState == ConnectionState.done ? snapshot.data : null;
+    final page = _active && snapshot.connectionState == ConnectionState.done
+        ? snapshot.data
+        : null;
     final visible = page?.items ?? const <IncidentSummary>[];
     return ReaderScrollPage(
       storageKey: 'records',
       controller: _indexScroll,
       title: 'Public records',
       children: [
-        const Text('Reviewed source accounts. See methodology for coverage and limitations.'),
+        const Text(
+          'Reviewed source accounts. See methodology for coverage and limitations.',
+        ),
         TextField(
           key: const ValueKey('reader-search'),
           controller: _search,
@@ -362,8 +424,26 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
               child: Wrap(
                 spacing: 8,
                 children: [
-                  TextField(controller: _area, maxLength: 80, decoration: const InputDecoration(labelText: 'Area', counterText: ''), onChanged: (_) => _filter(() {}, debounce: true)),
-                  TextField(controller: _year, maxLength: 4, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Year', counterText: '', errorText: _validYear ? null : 'Enter a four-digit year'), onChanged: (_) => _filter(() {}, debounce: true)),
+                  TextField(
+                    controller: _area,
+                    maxLength: 80,
+                    decoration: const InputDecoration(
+                      labelText: 'Area',
+                      counterText: '',
+                    ),
+                    onChanged: (_) => _filter(() {}, debounce: true),
+                  ),
+                  TextField(
+                    controller: _year,
+                    maxLength: 4,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: 'Year',
+                      counterText: '',
+                      errorText: _validYear ? null : 'Enter a four-digit year',
+                    ),
+                    onChanged: (_) => _filter(() {}, debounce: true),
+                  ),
                   _filterMenu(
                     'Harm',
                     _harm,
@@ -407,13 +487,24 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
           ),
         if (!_validYear)
           const Text('Enter a valid year to filter records.')
-        else if (!_active || snapshot.hasError && snapshot.connectionState == ConnectionState.done) ...[
+        else if (!_active ||
+            snapshot.hasError &&
+                snapshot.connectionState == ConnectionState.done) ...[
           const Text('Current records are unavailable'),
           ..._unavailable(snapshot.error),
         ] else if (page == null)
-          const Center(child: CircularProgressIndicator(semanticsLabel: 'Loading records'))
+          const Center(
+            child: CircularProgressIndicator(semanticsLabel: 'Loading records'),
+          )
         else if (visible.isEmpty)
-          Padding(padding: const EdgeInsets.only(top: 16), child: Text(_filtered ? 'No records match these filters' : 'No public records')),
+          Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: Text(
+              _filtered
+                  ? 'No records match these filters'
+                  : 'No public records',
+            ),
+          ),
         for (final record in visible)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -453,9 +544,25 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
           ),
         if (page != null) ...[
           if (_previous.isNotEmpty)
-            TextButton(onPressed: () => setState(() { _cursor = _previous.removeLast(); _indexScroll.jumpTo(0); _refresh(); }), child: const Text('Previous records')),
+            TextButton(
+              onPressed: () => setState(() {
+                _cursor = _previous.removeLast();
+                _indexScroll.jumpTo(0);
+                _refresh();
+              }),
+              child: const Text('Previous records'),
+            ),
           if (page.nextCursor != null)
-            TextButton(onPressed: () => setState(() { _previous.add(_cursor); if (_previous.length > 50) _previous.removeAt(0); _cursor = page.nextCursor; _indexScroll.jumpTo(0); _refresh(); }), child: const Text('Next records')),
+            TextButton(
+              onPressed: () => setState(() {
+                _previous.add(_cursor);
+                if (_previous.length > 50) _previous.removeAt(0);
+                _cursor = page.nextCursor;
+                _indexScroll.jumpTo(0);
+                _refresh();
+              }),
+              child: const Text('Next records'),
+            ),
           Text('Methodology ${page.methodologyVersion}'),
         ],
       ],

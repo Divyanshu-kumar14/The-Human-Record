@@ -59,7 +59,8 @@ final class ReaderFailure implements Exception {
 }
 
 final _publicIdPattern = RegExp(r'^r_[a-z0-9]{16}$');
-bool isPublicId(String value) => value.length == 18 && _publicIdPattern.hasMatch(value);
+bool isPublicId(String value) =>
+    value.length == 18 && _publicIdPattern.hasMatch(value);
 const readerPageSize = 20;
 
 // Only explicit fixture injection uses this adapter.
@@ -95,11 +96,21 @@ final class FixtureReader implements ReaderSource {
     final to = filters['to'];
     final start = record.eventPeriod.start;
     final end = record.eventPeriod.end ?? start;
-    return (query == null || '${record.title} ${record.region ?? ''}'.toLowerCase().contains(query)) &&
+    return (query == null ||
+            '${record.title} ${record.region ?? ''}'.toLowerCase().contains(
+              query,
+            )) &&
         (filters['region'] == null || record.region == filters['region']) &&
-        (filters['harm_type'] == null || record.harmTypes.any((v) => v.wireValue == filters['harm_type'])) &&
-        (filters['support'] == null || record.supportLabels.any((v) => v.wireValue == filters['support'])) &&
-        (filters['contention'] == null || record.contentionLabels.any((v) => v.wireValue == filters['contention'])) &&
+        (filters['harm_type'] == null ||
+            record.harmTypes.any((v) => v.wireValue == filters['harm_type'])) &&
+        (filters['support'] == null ||
+            record.supportLabels.any(
+              (v) => v.wireValue == filters['support'],
+            )) &&
+        (filters['contention'] == null ||
+            record.contentionLabels.any(
+              (v) => v.wireValue == filters['contention'],
+            )) &&
         (from == null || end != null && end.compareTo(from) >= 0) &&
         (to == null || start != null && start.compareTo(to) <= 0);
   }
@@ -111,7 +122,10 @@ final class FixtureReader implements ReaderSource {
       throw const ReaderFailure('Record withdrawn', code: ErrorCode.withdrawn);
     }
     return data.details[id] ??
-        (throw const ReaderFailure('Record unavailable', code: ErrorCode.notFound));
+        (throw const ReaderFailure(
+          'Record unavailable',
+          code: ErrorCode.notFound,
+        ));
   }
 
   @override

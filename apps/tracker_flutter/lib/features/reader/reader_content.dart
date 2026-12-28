@@ -3,9 +3,13 @@ import 'package:reader_contract/reader_models.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 Uri? safeCitationUrl(String? value) {
-  if (value == null || value.length > 512 || !RegExp(
-    r'^https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?!(?:local|localhost|internal|invalid|test)(?:/|$))[a-z]{2,63}(?:/[A-Za-z0-9._~/-]*)?$',
-  ).hasMatch(value)) return null;
+  if (value == null ||
+      value.length > 512 ||
+      !RegExp(
+        r'^https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?!(?:local|localhost|internal|invalid|test)(?:/|$))[a-z]{2,63}(?:/[A-Za-z0-9._~/-]*)?$',
+      ).hasMatch(value)) {
+    return null;
+  }
   final uri = Uri.tryParse(value);
   return uri != null && uri.toString() == value ? uri : null;
 }
@@ -17,7 +21,9 @@ Future<void> _openCitation(BuildContext context, Uri uri) async {
     // Show a neutral failure if there is no browser or opening is blocked.
   }
   if (context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to open the source link.')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Unable to open the source link.')),
+    );
   }
 }
 
@@ -213,12 +219,20 @@ class IncidentContent extends StatelessWidget {
         for (final citation in detail.citations)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${citation.label}\n${citation.publisher} · ${citation.versionRef}'
-                  '${citation.publishedOn == null ? '' : ' · ${citation.publishedOn}'}'),
-              if (safeCitationUrl(citation.publicUrl) case final uri?)
-                TextButton(onPressed: () => _openCitation(context, uri), child: Text('Open source · ${uri.host}')),
-            ]),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${citation.label}\n${citation.publisher} · ${citation.versionRef}'
+                  '${citation.publishedOn == null ? '' : ' · ${citation.publishedOn}'}',
+                ),
+                if (safeCitationUrl(citation.publicUrl) case final uri?)
+                  TextButton(
+                    onPressed: () => _openCitation(context, uri),
+                    child: Text('Open source · ${uri.host}'),
+                  ),
+              ],
+            ),
           ),
         _heading(context, 'Revision history'),
         for (final revision in detail.history)
@@ -241,7 +255,12 @@ class IncidentContent extends StatelessWidget {
 }
 
 class MethodologyContent extends StatelessWidget {
-  const MethodologyContent({required this.methodology, required this.current, required this.retry, super.key});
+  const MethodologyContent({
+    required this.methodology,
+    required this.current,
+    required this.retry,
+    super.key,
+  });
 
   final Methodology? methodology;
   final bool current;
@@ -257,11 +276,21 @@ class MethodologyContent extends StatelessWidget {
         Text(
           version == null
               ? 'The current methodology version is unavailable.'
-              : current ? 'Version ${version.version}' : 'Previously loaded version ${version.version} · Current version unconfirmed',
+              : current
+              ? 'Version ${version.version}'
+              : 'Previously loaded version ${version.version} · Current version unconfirmed',
         ),
         if (!current) ...[
-          const Text('Reports describe source estimates separately. Coverage is incomplete and counts may be uncertain. Current evidence and revisions require a connection.'),
-          Align(alignment: AlignmentDirectional.centerStart, child: TextButton(onPressed: retry, child: const Text('Refresh methodology'))),
+          const Text(
+            'Reports describe source estimates separately. Coverage is incomplete and counts may be uncertain. Current evidence and revisions require a connection.',
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: retry,
+              child: const Text('Refresh methodology'),
+            ),
+          ),
         ],
         for (final (label, value) in [
           ('Coverage', version?.coverage),

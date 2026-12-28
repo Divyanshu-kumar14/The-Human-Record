@@ -539,8 +539,8 @@ class ReviewAPITests(unittest.TestCase):
         second_id = uuid4()
         self.db.execute("""
             INSERT INTO evidence.claim_revisions(claim_id,policy_version,harm_type,population,scope,value_kind,
-                lower_bound,upper_bound,original_expression)
-            VALUES (%s,%s,'injured','civilian','aggregate','exact',2,2,'2')
+                lower_bound,upper_bound,original_expression,event_start,event_date_precision)
+            VALUES (%s,%s,'injured','civilian','aggregate','exact',2,2,'2','2024-06-15','approximate')
             """, (second_id, self.policy))
         self.db.execute("""
             INSERT INTO evidence.claim_evidence SELECT %s,1,span_id,relationship
@@ -552,6 +552,8 @@ class ReviewAPITests(unittest.TestCase):
             current, action="approve", expected_decision=None), key=uuid4())
         second = self.call("POST", "/internal/publications", "publisher",
                            self.publish_body(self.call("GET", second_path)), uuid4())
+        dated = self.call("GET", "/v1/incidents?from=2024-01-01&to=2024-12-31&harm_type=injured", None)
+        self.assertEqual([item["id"] for item in dated["items"]], [second["public_id"]])
         page = self.call("GET", "/v1/incidents?limit=1", None)
         self.assertIsNotNone(page["next_cursor"])
         following = self.call("GET", "/v1/incidents?limit=1&cursor="+page["next_cursor"], None)

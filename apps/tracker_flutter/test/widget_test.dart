@@ -201,47 +201,66 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('live reader revalidates after resume and reconnect without stale evidence', (tester) async {
-    final fixture = jsonDecode(readerDemoFixture) as Map<String, dynamic>;
-    var offline = false;
-    var withdrawn = false;
-    final api = ReaderApi(Uri.parse('https://demo.example.org'), client: MockClient((request) async {
-      if (offline) return http.Response('{}', 503);
-      if (request.url.path == '/v1/incidents') {
-        return http.Response(jsonEncode(fixture['pages'][0]), 200);
-      }
-      if (request.url.path == '/v1/methodology') {
-        return http.Response(jsonEncode(fixture['methodology']), 200);
-      }
-      if (withdrawn) return http.Response(jsonEncode({'code': 'withdrawn', 'request_id': 'test'}), 410);
-      return http.Response(jsonEncode(fixture['details'][_first]), 200);
-    }));
-    await tester.pumpWidget(TrackerApp(config: const AppConfig(environment: 'demo'), source: api));
-    await tester.pumpAndSettle();
-    await _route(tester, '/records/$_first');
-    expect(find.text('At least 10 people'), findsOneWidget);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    await tester.pump();
-    expect(find.text('At least 10 people'), findsNothing);
-    offline = true;
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pumpAndSettle();
-    expect(find.text('Current records are unavailable'), findsOneWidget);
-    expect(find.text('At least 10 people'), findsNothing);
-    offline = false;
-    withdrawn = true;
-    await tester.pump(const Duration(seconds: 21));
-    await tester.pumpAndSettle();
-    expect(find.text('Record withdrawn'), findsOneWidget);
-    expect(find.text('At least 10 people'), findsNothing);
-    await _route(tester, '/methodology');
-    expect(find.text('Version demo-1.0'), findsOneWidget);
-    offline = true;
-    await tester.pump(const Duration(seconds: 21));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Current version unconfirmed'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'live reader revalidates after resume and reconnect without stale evidence',
+    (tester) async {
+      final fixture = jsonDecode(readerDemoFixture) as Map<String, dynamic>;
+      var offline = false;
+      var withdrawn = false;
+      final api = ReaderApi(
+        Uri.parse('https://demo.example.org'),
+        client: MockClient((request) async {
+          if (offline) return http.Response('{}', 503);
+          if (request.url.path == '/v1/incidents') {
+            return http.Response(jsonEncode(fixture['pages'][0]), 200);
+          }
+          if (request.url.path == '/v1/methodology') {
+            return http.Response(jsonEncode(fixture['methodology']), 200);
+          }
+          if (withdrawn) {
+            return http.Response(
+              jsonEncode({'code': 'withdrawn', 'request_id': 'test'}),
+              410,
+            );
+          }
+          return http.Response(jsonEncode(fixture['details'][_first]), 200);
+        }),
+      );
+      await tester.pumpWidget(
+        TrackerApp(
+          config: const AppConfig(environment: 'demo'),
+          source: api,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _route(tester, '/records/$_first');
+      expect(find.text('At least 10 people'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(find.text('At least 10 people'), findsNothing);
+      offline = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text('Current records are unavailable'), findsOneWidget);
+      expect(find.text('At least 10 people'), findsNothing);
+      offline = false;
+      withdrawn = true;
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+      expect(find.text('Record withdrawn'), findsOneWidget);
+      expect(find.text('At least 10 people'), findsNothing);
+      await _route(tester, '/methodology');
+      expect(find.text('Version demo-1.0'), findsOneWidget);
+      offline = true;
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Current version unconfirmed'),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   test('unknown, qualitative, none reported and zero stay distinct', () async {
     final data = await loadDemoReader();

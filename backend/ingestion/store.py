@@ -1,0 +1,238 @@
+import re
+import unicodedata
+from datetime import date
+from hashlib import sha256
+
+from .feed import MAX_BYTES, Candidate, IngestionError, approved_url
+
+NORMALIZATION_VERSION = "plain-nfc-1"
+SAFE_REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+
+
+def load_source(db, source_id: str):
+    source = db.execute("SELECT * FROM evidence.source_registry WHERE source_id = %s FOR UPDATE", (source_id,)).fetchone()
+    if source is None:
+        raise IngestionError("source_unknown")
+    return source
+
+
+def require_active(source):
+    if source["state"] != "active":
+        raise IngestionError("source_inactive")
+
+
+def max_payload(source) -> int:
+    return min(source["max_bytes"] or MAX_BYTES, MAX_BYTES)
+
+
+def normalize(body: bytes, language: str) -> str:
+    if language != "en" and not re.fullmatch(r"en(?:-[a-z0-9]{2,8})+", language):
+        raise IngestionError("unsupported_language")
+    try:
+        text = body.decode("utf-8-sig")
+    except UnicodeError:
+        raise IngestionError("unsupported_text") from None
+    text = unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n")).strip()
+    if not text:
+        raise IngestionError("unsupported_text")
+    if (
+        any(unicodedata.category(char) in ("Cc", "Cf") and char not in "\n\t" for char in text)
+        or re.search(r"<\s*(?:/?[a-zA-Z]|[!?])", text)
+        or "[SENSITIVE_LOCATION_TEST_MARKER]" in text
+    ):
+        raise IngestionError("unsafe_text")
+    return text
+
+
+def enqueue(db, kind, source, key, version_id=None, reason=None):
+    db.execute("""
+        INSERT INTO evidence.jobs (kind, source_id, generation, idempotency_key, version_id, reason)
+        VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (idempotency_key) DO NOTHING
+        """, (kind, source["source_id"], source["ingestion_generation"], key, version_id, reason))
+
+
+def capture(db, source, candidate: Candidate):
+    require_active(source)
+    if not SAFE_REFERENCE.fullmatch(candidate.reference):
+        raise IngestionError("reference_disallowed")
+    if len(candidate.body) > max_payload(source):
+        raise IngestionError("body_too_large")
+    try:
+        text = normalize(candidate.body, candidate.language)
+        reason = None
+    except IngestionError as error:
+        text, reason = None, error.code
+    source_id = source["source_id"]
+    document = db.execute("""
+        INSERT INTO evidence.documents (source_id, canonical_reference, original_reference)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (source_id, canonical_reference) DO NOTHING
+        RETURNING document_id, latest_version_id, ingestion_revision
+        """, (source_id, candidate.reference, candidate.reference)).fetchone()
+    if document is None:
+        document = db.execute("""
+            SELECT document_id, latest_version_id, ingestion_revision FROM evidence.documents
+            WHERE source_id = %s AND canonical_reference = %s FOR UPDATE
+            """, (source_id, candidate.reference)).fetchone()
+    document_id = document["document_id"]
+    version = db.execute("""
+        INSERT INTO evidence.document_versions (
+            document_id, policy_version, content_sha256, normalized_sha256, normalized_length,
+            normalization_version, parser_version, published_on, capture_status
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (document_id, content_sha256) DO NOTHING RETURNING version_id
+        """, (document_id, source["policy_version"], candidate.digest,
+              sha256(text.encode()).digest() if text is not None else None,
+              len(text) if text is not None else None, NORMALIZATION_VERSION if text is not None else None,
+              candidate.parser_version, candidate.published_on, "normalized" if reason is None else "quarantined")).fetchone()
+    if version is None:
+        version = db.execute("""
+            SELECT version_id, capture_status FROM evidence.document_versions
+            WHERE document_id = %s AND content_sha256 = %s
+            """, (document_id, candidate.digest)).fetchone()
+        if version["capture_status"] != "normalized":
+            reason = reason or "prior_capture_quarantined"
+    version_id = version["version_id"]
+    if version_id != document["latest_version_id"]:
+        revision = document["ingestion_revision"] + 1
+        db.execute("""
+            UPDATE evidence.documents SET latest_version_id = %s, ingestion_revision = %s WHERE document_id = %s
+            """, (version_id, revision, document_id))
+        if document["latest_version_id"] is not None:
+            enqueue(db, "review_document", source, f"changed:{document_id}:{revision}", version_id, "source_version_changed")
+
+    generation = source["ingestion_generation"]
+    archive_status = "prohibited"
+    if source["archive_allowed"]:
+        archive_status = "unsafe" if reason else "unavailable"
+    db.execute("""
+        INSERT INTO evidence.ingestion_observations (version_id, generation, policy_version, screening, reason, archive_status)
+        VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (version_id, generation) DO NOTHING
+        """, (version_id, generation, source["policy_version"],
+              "blocked" if reason else "pending", reason, archive_status))
+    return version_id, text, reason
+
+
+def approve_text(db, source, version_id, body: bytes, language: str, citation: str | None = None):
+    require_active(source)
+    if len(body) > max_payload(source):
+        raise IngestionError("body_too_large")
+    allow_extraction(db, source, version_id, normalize(body, language), citation)
+
+
+def allow_extraction(db, source, version_id, text: str, citation: str | None):
+    if source["retention_class"] != "internal" or not source["retention_days"]:
+        raise IngestionError("retention_disallowed")
+    if citation is not None:
+        if not source["public_citation_allowed"]:
+            raise IngestionError("citation_disallowed")
+        citation, _ = approved_url(citation, source["approved_hosts"])
+    generation = source["ingestion_generation"]
+    observation = db.execute("""
+        SELECT o.screening, v.normalized_sha256, v.normalization_version, v.document_id,
+               (p.normalized_text IS NOT NULL AND o.screened_at > now() - make_interval(days => %s)) AS retained
+        FROM evidence.ingestion_observations o
+        JOIN evidence.document_versions v USING (version_id)
+        JOIN evidence.documents d USING (document_id)
+        LEFT JOIN evidence.document_version_content p USING (version_id)
+        WHERE o.version_id = %s AND o.generation = %s AND d.source_id = %s AND d.latest_version_id = o.version_id
+        """, (source["retention_days"], version_id, generation, source["source_id"])).fetchone()
+    if observation is None or observation["screening"] == "blocked":
+        raise IngestionError("screening_unavailable")
+    if (observation["normalization_version"] != NORMALIZATION_VERSION
+            or observation["normalized_sha256"] != sha256(text.encode()).digest()):
+        raise IngestionError("review_text_mismatch")
+    if citation is not None:
+        db.execute("UPDATE evidence.documents SET original_reference = %s WHERE document_id = %s",
+                   (citation, observation["document_id"]))
+    if observation["screening"] == "screened":
+        if not observation["retained"]:
+            raise IngestionError("retention_expired")
+        return
+    inserted = db.execute("""
+        INSERT INTO evidence.document_version_content (version_id, normalized_text)
+        VALUES (%s, %s) ON CONFLICT (version_id) DO NOTHING
+        """, (version_id, text))
+    if inserted.rowcount == 0 and not db.execute("""
+        SELECT 1 FROM evidence.document_version_content
+        WHERE version_id = %s AND normalized_text = %s AND snapshot_reference IS NULL
+        """, (version_id, text)).fetchone():
+        raise IngestionError("retained_text_unavailable")
+    db.execute("""
+        UPDATE evidence.ingestion_observations SET screening = 'screened', screened_at = now()
+        WHERE version_id = %s AND generation = %s
+        """, (version_id, generation))
+    db.execute("""
+        UPDATE evidence.jobs SET state = 'done' WHERE kind = 'screen_version' AND version_id = %s
+          AND generation = %s AND state = 'pending'
+        """, (version_id, generation))
+    enqueue(db, "extract_version", source, f"extract:{version_id}:{generation}", version_id)
+
+
+def manual_import(db, source, reference: str, body: bytes, language: str,
+                  published_on: date | None = None, citation: str | None = None):
+    require_active(source)
+    if source["connector_type"] not in ("manual", "fixture") or "text/plain" not in source["allowed_content_types"]:
+        raise IngestionError("import_type_disallowed")
+    candidate = Candidate(reference, body, sha256(body).digest(), published_on, language, "plain-text-1")
+    version_id, text, reason = capture(db, source, candidate)
+    if reason is None:
+        allow_extraction(db, source, version_id, text, citation)
+    return version_id, reason
+
+
+def record_feed_items(db, source, items):
+    for item in items:
+        version_id, _, reason = capture(db, source, item)
+        if reason is None:
+            generation = source["ingestion_generation"]
+            enqueue(db, "screen_version", source, f"screen:{version_id}:{generation}", version_id, "screening_required")
+
+
+def extraction_text(db, job_id: int):
+    row = db.execute("""
+        SELECT j.version_id, p.normalized_text, s.external_processing_allowed FROM evidence.jobs j
+        JOIN evidence.source_registry s ON s.source_id = j.source_id AND s.ingestion_generation = j.generation
+        JOIN evidence.ingestion_observations o ON (o.version_id, o.generation) = (j.version_id, j.generation)
+        JOIN evidence.document_versions v ON v.version_id = j.version_id
+        JOIN evidence.documents d ON d.document_id = v.document_id AND d.source_id = s.source_id
+            AND d.latest_version_id = j.version_id
+        JOIN evidence.document_version_content p ON p.version_id = j.version_id
+        WHERE j.job_id = %s AND j.kind = 'extract_version' AND j.state IN ('pending', 'running')
+          AND s.state = 'active' AND s.retention_class = 'internal' AND o.screening = 'screened'
+          AND NOT d.citation_unavailable AND p.normalized_text IS NOT NULL
+          AND o.screened_at > now() - make_interval(days => s.retention_days)
+        """, (job_id,)).fetchone()
+    if row is None:
+        raise IngestionError("extraction_disallowed")
+    return row
+
+
+def mark_citation_unavailable(db, source, reference: str):
+    document = db.execute("""
+        UPDATE evidence.documents SET citation_unavailable = true, ingestion_revision = ingestion_revision + 1
+        WHERE source_id = %s AND canonical_reference = %s AND NOT citation_unavailable
+        RETURNING document_id, latest_version_id, ingestion_revision
+        """, (source["source_id"], reference)).fetchone()
+    if document is None and not db.execute("""
+        SELECT 1 FROM evidence.documents WHERE source_id = %s AND canonical_reference = %s
+        """, (source["source_id"], reference)).fetchone():
+        raise IngestionError("reference_unknown")
+    if document and document["latest_version_id"]:
+        key = f"citation:{document['document_id']}:{document['ingestion_revision']}"
+        enqueue(db, "review_document", source, key, document["latest_version_id"], "citation_unavailable")
+
+
+def purge_expired(db, source) -> int:
+    return db.execute("""
+        DELETE FROM evidence.document_version_content p
+        USING evidence.document_versions v, evidence.documents d
+        WHERE p.version_id = v.version_id AND v.document_id = d.document_id AND d.source_id = %s
+          AND p.snapshot_reference IS NULL AND EXISTS (
+              SELECT 1 FROM evidence.ingestion_observations o WHERE o.version_id = p.version_id AND o.screened_at IS NOT NULL
+          )
+          AND (%s OR NOT EXISTS (
+              SELECT 1 FROM evidence.ingestion_observations o WHERE o.version_id = p.version_id
+                AND o.screened_at > now() - make_interval(days => %s)
+          ))
+        """, (source["source_id"], source["retention_class"] != "internal", source["retention_days"])).rowcount

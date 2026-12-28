@@ -96,3 +96,7 @@ Use the [internal review operations](matching/README.md) to suggest incident mat
 ## Reviewer API
 
 See [review/README.md](review/README.md) for the managed authentication configuration, reviewer database grants, policy initialization, revision and approval contracts, and receipt recovery.
+
+## Restricted demo operations
+
+Use the [operator runbook](operations/README.md) for synthetic rehearsal, internal metrics, daily encrypted backup and quarantined recovery. Shared demo admission is governed by the [readiness record](../specs/Restricted%20Demo%20Readiness.md).

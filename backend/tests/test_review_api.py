@@ -29,11 +29,16 @@ from backend.publication.reconcile import reconcile
 from backend.operations.metrics import report
 
 
-async def request(method, path, token, body=None, key=None, extra_headers=(), raw=False):
+async def request(method, path, token, body=None, key=None, extra_headers=(), raw=False,
+                  build="2", environment="demo"):
     messages = []
     from urllib.parse import urlsplit
     uri = urlsplit(path)
     headers = [(b"content-type", b"application/json"), *extra_headers]
+    if build is not None:
+        headers.append((b"x-tracker-build", build.encode()))
+    if environment is not None:
+        headers.append((b"x-tracker-environment", environment.encode()))
     if token is not None:
         headers.append((b"authorization", f"Bearer {token}".encode()))
     if key:
@@ -136,13 +141,14 @@ class ReviewAPITests(unittest.TestCase):
                 INSERT INTO evidence.review_policy(version) VALUES (%s) ON CONFLICT (singleton)
                 DO UPDATE SET version=excluded.version,generation=gen_random_uuid()
                 """, (self.policy,))
-        self.path = f"/internal/reviews/{self.ref.claim_id}"
+        self.path = f"/internal/v1/reviews/{self.ref.claim_id}"
         self.tokens = {}
         for name in self.roles:
             self.tokens[name] = {"active": True, "iss": "https://id.example", "aud": "record", "client_id": "workspace",
                                  "exp": int(time.time())+600, "sub": self.token_prefix+name,
                                  "scope": "review:workspace", "amr": ["mfa"]}
         self.env = patch.dict(os.environ, {
+            "TRACKER_ENV": "demo", "TRACKER_MIN_SAFE_BUILD": "2",
             "REVIEW_DATABASE_URL": self.dsn + "?options=-crole%3Dhuman_record_review",
             "READER_DATABASE_URL": self.dsn + "?options=-crole%3Dhuman_record_reader",
             "REVIEW_INTROSPECTION_URL": "https://id.example/introspect", "REVIEW_ISSUER": "https://id.example",
@@ -176,6 +182,37 @@ class ReviewAPITests(unittest.TestCase):
         return self.call("POST", self.path+"/decision", token, self.input(
             current, action=action, expected_decision=current["review"]["latest_decision"]), key or uuid4(), status)
 
+    def test_client_policy_fences_legacy_builds_and_release_environments(self):
+        with patch.dict(os.environ, {"TRACKER_ENV": "staging", "TRACKER_MIN_SAFE_BUILD": "3"}):
+            status, policy = asyncio.run(request("GET", "/v1/compatibility", None, build=None))
+            self.assertEqual((status, policy), (200, {
+                "api_version": "1", "environment": "staging", "minimum_build": 3,
+            }))
+            for build in (None, "1", "2", "2.1", "0" * 100):
+                status, headers, body = asyncio.run(request(
+                    "GET", "/v1/incidents", None, raw=True, build=build, environment="staging"))
+                self.assertEqual(status, 426)
+                self.assertEqual(json.loads(body)["minimum_build"], 3)
+                self.assertEqual(headers[b"cache-control"], b"no-store")
+            self.assertEqual(asyncio.run(request(
+                "GET", "/v1/incidents", None, build="3", environment="production"))[0], 409)
+            self.assertEqual(asyncio.run(request(
+                "POST", "/internal/v1/publications", "publisher", build="2", environment="staging"))[0], 426)
+            self.assertEqual(asyncio.run(request(
+                "POST", "/internal/publications", "publisher", build="3", environment="staging"))[0], 426)
+            self.assertEqual(asyncio.run(request(
+                "POST", "/internal/v1/publications", "publisher", build="3", environment="demo"))[0], 409)
+            status, headers, _ = asyncio.run(request(
+                "GET", "/internal/v1/review-session", "first", build="3", environment="staging", raw=True))
+            self.assertEqual(status, 200)
+            self.assertEqual(headers[b"x-tracker-api-version"], b"1")
+            self.assertEqual(headers[b"x-tracker-environment"], b"staging")
+            self.assertEqual(asyncio.run(request(
+                "GET", "/internal/v1/review-session", None, build="3", environment="staging"))[0], 401)
+        with patch.dict(os.environ, {"TRACKER_MIN_SAFE_BUILD": "broken"}):
+            self.call("GET", "/v1/incidents", None, status=503)
+            self.call("GET", "/internal/v1/review-session", "first", status=503)
+
     def test_roles_mfa_revocation_and_receipt_retry(self):
         current = self.current()
         self.assertEqual(current["blockers"], [], current["refs"]["evidence"])
@@ -188,8 +225,8 @@ class ReviewAPITests(unittest.TestCase):
         result = self.decision(current, key=key)
         self.assertTrue(result["review"]["eligible"])
         self.assertEqual(result, self.decision(current, key=key))
-        self.assertEqual(result, self.call("GET", f"/internal/receipts/{key}"))
-        self.call("GET", f"/internal/receipts/{key}", "second", status=404)
+        self.assertEqual(result, self.call("GET", f"/internal/v1/receipts/{key}"))
+        self.call("GET", f"/internal/v1/receipts/{key}", "second", status=404)
         self.decision(current, "reject", key=key, status=409)
         self.tokens["first"]["active"] = False
         self.decision(current, key=key, status=401)
@@ -204,7 +241,7 @@ class ReviewAPITests(unittest.TestCase):
         current = self.current()
         self.decision(current)
         body = self.input(current, changes={"qualifier": "reviewed synthetic qualifier"})
-        endpoint = f"/internal/claims/{self.ref.claim_id}/revisions"
+        endpoint = f"/internal/v1/claims/{self.ref.claim_id}/revisions"
         self.call("POST", endpoint, body=body, key=uuid4())
         self.call("POST", endpoint, body=body, key=uuid4(), status=409)
         self.decision(current, status=409)
@@ -238,7 +275,7 @@ class ReviewAPITests(unittest.TestCase):
     def test_safety_queue_and_incident_review_routes(self):
         current = self.current()
         flag = self.call("POST", self.path+"/flags", body=self.input(current, kind="safety"), key=uuid4())
-        queue = self.call("GET", "/internal/reviews")
+        queue = self.call("GET", "/internal/v1/reviews")
         self.assertEqual(queue["items"][0]["claim_id"], str(self.ref.claim_id))
         self.assertEqual(queue["items"][0]["reason"], "safety")
         flagged = self.current()
@@ -246,7 +283,7 @@ class ReviewAPITests(unittest.TestCase):
         self.decision(flagged, status=409)
         self.call("POST", self.path+"/flags", body=self.input(flagged, kind="safety", resolve=flag["flag_id"]), key=uuid4())
         current = self.current()
-        self.call("POST", f"/internal/claims/{self.ref.claim_id}/revisions", body=self.input(
+        self.call("POST", f"/internal/v1/claims/{self.ref.claim_id}/revisions", body=self.input(
             current, changes={"scope": "incident"}), key=uuid4())
         current = self.current()
         match = self.call("POST", self.path+"/match", body=self.input(current, action="create"), key=uuid4())
@@ -270,21 +307,21 @@ class ReviewAPITests(unittest.TestCase):
         body = {"version": self.policy, "expected_generation": current["refs"]["policy"]["generation"],
                 "reason": "policy_change"}
         key = uuid4()
-        self.call("POST", "/internal/review-policy", body=body, key=key, status=403)
-        result = self.call("POST", "/internal/review-policy", "admin", body, key)
-        self.assertEqual(result, self.call("GET", f"/internal/receipts/{key}", "admin"))
+        self.call("POST", "/internal/v1/review-policy", body=body, key=key, status=403)
+        result = self.call("POST", "/internal/v1/review-policy", "admin", body, key)
+        self.assertEqual(result, self.call("GET", f"/internal/v1/receipts/{key}", "admin"))
         self.assertFalse(self.current()["review"]["eligible"])
-        self.call("POST", "/internal/review-policy", "admin", body, uuid4(), status=409)
+        self.call("POST", "/internal/v1/review-policy", "admin", body, uuid4(), status=409)
         grant = self.db.execute("SELECT grant_version FROM evidence.review_principals WHERE actor_id=%s",
                                 (self.roles["first"],)).fetchone()["grant_version"]
-        self.call("POST", "/internal/review-access", "admin", {
+        self.call("POST", "/internal/v1/review-access", "admin", {
             "subject": self.token_prefix+"first", "roles": [], "expires_at": "2099-01-01T00:00:00Z",
             "expected_grant": str(grant), "reason": "access_change"}, uuid4())
         self.call("GET", self.path, status=403)
 
     def test_concurrent_edits_cannot_overwrite(self):
         current = self.current()
-        endpoint = f"/internal/claims/{self.ref.claim_id}/revisions"
+        endpoint = f"/internal/v1/claims/{self.ref.claim_id}/revisions"
         bodies = [self.input(current, changes={"qualifier": value}) for value in ("first edit", "second edit")]
 
         def submit(body):
@@ -336,16 +373,16 @@ class ReviewAPITests(unittest.TestCase):
             self.assertEqual(asyncio.run(request("GET", path, None, extra_headers=[(b"cookie", login_cookie)], raw=True))[0], 401)
             exchange.assert_called_once()
             browser = [(b"cookie", cookie), (b"x-review-workspace", b"1")]
-            self.assertEqual(asyncio.run(request("GET", "/internal/review-session", None, extra_headers=browser))[0], 200)
-            self.assertEqual(asyncio.run(request("GET", "/internal/review-session", None, extra_headers=browser[:1]))[0], 403)
+            self.assertEqual(asyncio.run(request("GET", "/internal/v1/review-session", None, extra_headers=browser))[0], 200)
+            self.assertEqual(asyncio.run(request("GET", "/internal/v1/review-session", None, extra_headers=browser[:1]))[0], 403)
             wrong_origin = browser + [(b"origin", b"https://untrusted.example")]
             self.assertEqual(asyncio.run(request("POST", "/review-auth/logout", None, extra_headers=wrong_origin))[0], 403)
             self.tokens["first"]["active"] = False
-            self.assertEqual(asyncio.run(request("GET", "/internal/review-session", None, extra_headers=browser))[0], 401)
+            self.assertEqual(asyncio.run(request("GET", "/internal/v1/review-session", None, extra_headers=browser))[0], 401)
             self.tokens["first"]["active"] = True
             correct_origin = browser + [(b"origin", b"https://record.example")]
             self.assertEqual(asyncio.run(request("POST", "/review-auth/logout", None, extra_headers=correct_origin, raw=True))[0], 204)
-            self.assertEqual(asyncio.run(request("GET", "/internal/review-session", None, extra_headers=browser))[0], 401)
+            self.assertEqual(asyncio.run(request("GET", "/internal/v1/review-session", None, extra_headers=browser))[0], 401)
 
 
     def publication_policy(self, *, citation=True, unsafe=False, public_url=None):
@@ -366,7 +403,7 @@ class ReviewAPITests(unittest.TestCase):
             VALUES (%s,%s,'2000-01-01','Synthetic publication policy','test',now())
             """, (version, Jsonb({"publication": config})))
         generation = self.db.execute("SELECT generation FROM evidence.review_policy").fetchone()["generation"]
-        self.call("POST", "/internal/review-policy", "admin", {
+        self.call("POST", "/internal/v1/review-policy", "admin", {
             "version": version, "expected_generation": str(generation), "reason": "policy_change"}, uuid4())
         return self.current()
 
@@ -383,29 +420,29 @@ class ReviewAPITests(unittest.TestCase):
         current = self.current()
         body = self.publish_body(current)
         key = uuid4()
-        result = self.call("POST", "/internal/publications", "publisher", body, key)
-        self.assertEqual(result, self.call("POST", "/internal/publications", "publisher", body, key))
-        self.assertEqual(result, self.call("GET", f"/internal/receipts/{key}", "publisher"))
+        result = self.call("POST", "/internal/v1/publications", "publisher", body, key)
+        self.assertEqual(result, self.call("POST", "/internal/v1/publications", "publisher", body, key))
+        self.assertEqual(result, self.call("GET", f"/internal/v1/receipts/{key}", "publisher"))
         return result, body
 
     def test_publish_projection_roles_receipt_and_withdrawal_despite_pause(self):
         current = self.publication_policy(public_url="https://example.org/reviewed-report")
         body = self.publish_body(current)
         for token in ("first", "worker", "admin"):
-            self.call("POST", "/internal/publications", token, body, uuid4(), 403)
-        self.call("POST", "/internal/publications", "publisher", body, uuid4(), 409)
+            self.call("POST", "/internal/v1/publications", token, body, uuid4(), 403)
+        self.call("POST", "/internal/v1/publications", "publisher", body, uuid4(), 409)
         self.decision(current)
-        self.call("POST", "/internal/publications", "publisher", body, uuid4(), 409)
+        self.call("POST", "/internal/v1/publications", "publisher", body, uuid4(), 409)
         current = self.current()
         body = self.publish_body(current)
-        preview = self.call("GET", f"/internal/publications/preview/{self.ref.claim_id}", "publisher")
+        preview = self.call("GET", f"/internal/v1/publications/preview/{self.ref.claim_id}", "publisher")
         self.assertEqual(preview["publication_detail"]["hash"], body["publication_hash"])
         self.assertNotIn("refs", preview)
         self.call("GET", self.path, "publisher", status=403)
-        self.call("POST", "/internal/publications", "publisher", {**body, "publication_hash": "0"*64}, uuid4(), 409)
+        self.call("POST", "/internal/v1/publications", "publisher", {**body, "publication_hash": "0"*64}, uuid4(), 409)
         key = uuid4()
-        result = self.call("POST", "/internal/publications", "publisher", body, key)
-        self.assertEqual(result, self.call("POST", "/internal/publications", "publisher", body, key))
+        result = self.call("POST", "/internal/v1/publications", "publisher", body, key)
+        self.assertEqual(result, self.call("POST", "/internal/v1/publications", "publisher", body, key))
         public_id = result["public_id"]
         path = f"/v1/incidents/{public_id}"
         detail = self.call("GET", path, None)
@@ -432,15 +469,15 @@ class ReviewAPITests(unittest.TestCase):
         with psycopg.connect(os.environ["READER_DATABASE_URL"]) as reader:
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 reader.execute("SELECT * FROM reader.snapshots")
-        pause = self.call("GET", "/internal/publication-control", "admin")
-        self.call("POST", "/internal/publication-control", "admin", {
+        pause = self.call("GET", "/internal/v1/publication-control", "admin")
+        self.call("POST", "/internal/v1/publication-control", "admin", {
             "paused": True, "expected_generation": pause["generation"], "reason": "safety"}, uuid4())
-        self.call("POST", "/internal/publications", "publisher", self.publish_body(self.current()), uuid4(), 409)
+        self.call("POST", "/internal/v1/publications", "publisher", self.publish_body(self.current()), uuid4(), 409)
         withdraw_key = uuid4()
-        withdrawn = self.call("POST", f"/internal/publications/{public_id}/withdraw", "admin", {
+        withdrawn = self.call("POST", f"/internal/v1/publications/{public_id}/withdraw", "admin", {
             "expected_revision": 1, "reason": "safety"}, withdraw_key)
         self.assertEqual(withdrawn["state"], "withdrawn")
-        self.assertEqual(withdrawn, self.call("GET", f"/internal/receipts/{withdraw_key}", "admin"))
+        self.assertEqual(withdrawn, self.call("GET", f"/internal/v1/receipts/{withdraw_key}", "admin"))
         self.assertEqual(self.call("GET", path, None, status=410)["code"], "withdrawn")
         self.assertEqual(self.call("GET", "/v1/incidents", None)["items"], [])
         self.assertEqual(self.db.execute("SELECT count(*) n FROM evidence.publication_outbox WHERE public_id=%s",
@@ -450,7 +487,7 @@ class ReviewAPITests(unittest.TestCase):
         # Keep the global pause isolated from subsequent tests.
         self.db.execute("UPDATE evidence.publication_control SET paused=false")
         self.assertIn("renewed_approval_required", self.current()["publication_detail"]["blockers"])
-        self.call("POST", "/internal/publications", "publisher", self.publish_body(self.current()), uuid4(), 409)
+        self.call("POST", "/internal/v1/publications", "publisher", self.publish_body(self.current()), uuid4(), 409)
 
     def test_source_change_revokes_before_outbox_delivery(self):
         result, body = self.release()
@@ -459,7 +496,7 @@ class ReviewAPITests(unittest.TestCase):
                         (self.version,))
         self.assertEqual(self.call("GET", f"/v1/incidents/{public_id}", None, status=410)["code"], "withdrawn")
         self.assertEqual(self.call("GET", "/v1/incidents", None)["items"], [])
-        self.call("POST", "/internal/publications", "publisher", body, uuid4(), 409)
+        self.call("POST", "/internal/v1/publications", "publisher", body, uuid4(), 409)
         self.assertEqual(self.db.execute("SELECT action FROM evidence.publication_outbox WHERE public_id=%s ORDER BY event_id",
                                         (public_id,)).fetchall(), [{"action": "publish"}, {"action": "withdraw"}])
         # Failed delivery rolls back its acknowledgement; the read path stays withdrawn.
@@ -503,7 +540,7 @@ class ReviewAPITests(unittest.TestCase):
             claim = self.db.execute("SELECT claim_id FROM evidence.extraction_candidates WHERE job_id=%s",
                                     (job,)).fetchone()["claim_id"]
             self.version = version
-            self.path = f"/internal/reviews/{claim}"
+            self.path = f"/internal/v1/reviews/{claim}"
             return claim, version
 
         def publish():
@@ -511,7 +548,7 @@ class ReviewAPITests(unittest.TestCase):
             current = self.current()
             if current["requires_second"]:
                 self.decision(current, action="second_approve", token="second")
-            result = self.call("POST", "/internal/publications", "publisher",
+            result = self.call("POST", "/internal/v1/publications", "publisher",
                                self.publish_body(self.current()), uuid4())
             return result["public_id"], f"/v1/incidents/{result['public_id']}"
 
@@ -553,23 +590,23 @@ class ReviewAPITests(unittest.TestCase):
         self.assertEqual(captured["screening"], "pending")
         self.assertIsNone(self.db.execute("SELECT 1 FROM evidence.document_version_content WHERE version_id=%s",
                                           (captured["latest_version_id"],)).fetchone())
-        self.call("GET", "/internal/source-health", "worker", status=403)
-        self.call("GET", "/internal/source-health", None, status=401)
-        health = self.call("GET", "/internal/source-health?after="+self.policy[:-1])
+        self.call("GET", "/internal/v1/source-health", "worker", status=403)
+        self.call("GET", "/internal/v1/source-health", None, status=401)
+        health = self.call("GET", "/internal/v1/source-health?after="+self.policy[:-1])
         row = next(item for item in health["items"] if item["source_id"] == self.policy)
         self.assertEqual(row["owner"], "Synthetic editor")
         self.assertGreaterEqual(row["unchecked_or_unhealthy_documents"], 1)
-        jobs = self.call("GET", f"/internal/source-followups?source_id={self.policy}", "admin")["items"]
+        jobs = self.call("GET", f"/internal/v1/source-followups?source_id={self.policy}", "admin")["items"]
         changed = next(j for j in jobs if j["reason"] == "source_version_changed")
         self.assertEqual(changed["owner"], "Synthetic editor")
-        links = self.call("GET", f"/internal/source-followups/{changed['job_id']}/claims")["items"]
+        links = self.call("GET", f"/internal/v1/source-followups/{changed['job_id']}/claims")["items"]
         self.assertIn({"claim_id": str(claim), "claim_revision": 1, "version_id": str(version),
                        "latest_revision": 1}, links)
         self.assertIn("evidence_unavailable", self.current()["blockers"])
         self.assertEqual(ingest(self.dsn, Namespace(command="complete-followup", job_id=changed["job_id"])),
                          "followup_completed")
         self.assertNotIn(changed["job_id"], [j["job_id"] for j in self.call(
-            "GET", f"/internal/source-followups?source_id={self.policy}")["items"]])
+            "GET", f"/internal/v1/source-followups?source_id={self.policy}")["items"]])
 
         second, new_version = draft(corrected)
         self.assertEqual(new_version, captured["latest_version_id"])
@@ -582,9 +619,9 @@ class ReviewAPITests(unittest.TestCase):
             SELECT citation_unavailable FROM evidence.documents WHERE latest_version_id=%s
             """, (new_version,)).fetchone()["citation_unavailable"])
         deletion = next(j for j in self.call(
-            "GET", f"/internal/source-followups?source_id={self.policy}")["items"] if j["reason"] == "citation_unavailable")
+            "GET", f"/internal/v1/source-followups?source_id={self.policy}")["items"] if j["reason"] == "citation_unavailable")
         self.assertIn(str(second), [link["claim_id"] for link in self.call(
-            "GET", f"/internal/source-followups/{deletion['job_id']}/claims")["items"]])
+            "GET", f"/internal/v1/source-followups/{deletion['job_id']}/claims")["items"]])
         check(IngestionError("source_access_denied"), "source_access_denied")
         self.assertEqual(self.db.execute("SELECT state FROM evidence.source_registry WHERE source_id=%s",
                                          (self.policy,)).fetchone()["state"], "paused")
@@ -609,18 +646,18 @@ class ReviewAPITests(unittest.TestCase):
             current = self.current()
             self.assertTrue(current["review"]["eligible"])
             self.assertIsNone(current["publication_detail"]["preview"])
-            self.call("POST", "/internal/publications", "publisher", self.publish_body(current), uuid4(), 409)
+            self.call("POST", "/internal/v1/publications", "publisher", self.publish_body(current), uuid4(), 409)
         current = self.publication_policy()
-        self.call("POST", f"/internal/claims/{self.ref.claim_id}/revisions", body=self.input(
+        self.call("POST", f"/internal/v1/claims/{self.ref.claim_id}/revisions", body=self.input(
             current, changes={"qualifier": None}), key=uuid4())
         current = self.current()
         self.assertTrue(current["requires_second"])
         self.decision(current)
         current = self.current()
-        self.call("POST", "/internal/publications", "publisher", self.publish_body(current), uuid4(), 409)
+        self.call("POST", "/internal/v1/publications", "publisher", self.publish_body(current), uuid4(), 409)
         self.decision(current, action="second_approve", token="second")
         current = self.current()
-        result = self.call("POST", "/internal/publications", "publisher", self.publish_body(current), uuid4())
+        result = self.call("POST", "/internal/v1/publications", "publisher", self.publish_body(current), uuid4())
         self.db.execute("UPDATE evidence.review_principals SET roles='{}' WHERE actor_id=%s", (self.roles["second"],))
         self.call("GET", f"/v1/incidents/{result['public_id']}", None, status=410)
 
@@ -665,7 +702,7 @@ class ReviewAPITests(unittest.TestCase):
             self.call("POST", path, None, body, uuid4(), 429)
             self.call("POST", path, None, {**body, "urgent": False}, uuid4(), 202)
 
-        queue = "/internal/corrections"
+        queue = "/internal/v1/corrections"
         detail = queue + "/" + result["reference"]
         self.call("GET", detail, "publisher", status=403)
         self.call("GET", detail, None, status=401)
@@ -677,7 +714,7 @@ class ReviewAPITests(unittest.TestCase):
         self.call("POST", detail, "first", {**moderate, "expected_revision": 2}, uuid4(), 409)
         key = uuid4()
         receipt = self.call("POST", detail, "first", moderate, key)
-        self.assertEqual(receipt, self.call("GET", f"/internal/receipts/{key}", "first"))
+        self.assertEqual(receipt, self.call("GET", f"/internal/v1/receipts/{key}", "first"))
         self.assertIsNotNone(self.call("GET", detail)["acknowledged_at"])
         self.call("GET", record, None, status=410)
         current = self.current()
@@ -690,10 +727,10 @@ class ReviewAPITests(unittest.TestCase):
         current = self.current()
         self.decision(current)
         current = self.current()
-        self.call("POST", "/internal/publications", "publisher", self.publish_body(current), uuid4(), 409)
+        self.call("POST", "/internal/v1/publications", "publisher", self.publish_body(current), uuid4(), 409)
         self.decision(current, action="second_approve", status=409)
         self.decision(current, action="second_approve", token="second")
-        self.call("POST", "/internal/publications", "publisher", self.publish_body(self.current()), uuid4())
+        self.call("POST", "/internal/v1/publications", "publisher", self.publish_body(self.current()), uuid4())
         updated = self.call("GET", record, None)
         self.assertEqual(updated["history"][-1]["note"], "Record reviewed after a correction request")
         self.assertNotIn(body["description"], json.dumps(updated))
@@ -710,13 +747,13 @@ class ReviewAPITests(unittest.TestCase):
         result, _ = self.release()
         path = f"/v1/incidents/{result['public_id']}"
         current = self.current()
-        self.call("POST", f"/internal/claims/{self.ref.claim_id}/revisions", body=self.input(
+        self.call("POST", f"/internal/v1/claims/{self.ref.claim_id}/revisions", body=self.input(
             current, changes={"qualifier": None}), key=uuid4())
         self.call("GET", path, None, status=410)
         current = self.current()
         self.decision(current)
         self.decision(self.current(), action="second_approve", token="second")
-        replaced = self.call("POST", "/internal/publications", "publisher", self.publish_body(self.current()), uuid4())
+        replaced = self.call("POST", "/internal/v1/publications", "publisher", self.publish_body(self.current()), uuid4())
         self.assertEqual(replaced["public_id"], result["public_id"])
         self.assertEqual(replaced["revision"], 2)
         self.assertEqual(self.call("GET", path, None)["revision"], 2)
@@ -746,18 +783,18 @@ class ReviewAPITests(unittest.TestCase):
             claim = self.db.execute("SELECT claim_id FROM evidence.extraction_candidates WHERE job_id=%s",
                                     (job,)).fetchone()["claim_id"]
             self.version = version
-            self.path = f"/internal/reviews/{claim}"
+            self.path = f"/internal/v1/reviews/{claim}"
             return claim, version
 
         def publish(count):
             current = self.publication_policy()
-            self.call("POST", "/internal/publications", "publisher", self.publish_body(current), uuid4(), 409)
+            self.call("POST", "/internal/v1/publications", "publisher", self.publish_body(current), uuid4(), 409)
             self.decision(current)
             current = self.current()
             if current["requires_second"]:
                 self.decision(current, action="second_approve", token="second")
             current = self.current()
-            result = self.call("POST", "/internal/publications", "publisher", self.publish_body(current), uuid4())
+            result = self.call("POST", "/internal/v1/publications", "publisher", self.publish_body(current), uuid4())
             path = f"/v1/incidents/{result['public_id']}"
             started = time.monotonic()
             detail = self.call("GET", path, None)
@@ -796,18 +833,18 @@ class ReviewAPITests(unittest.TestCase):
                             os.environ["DEMO_BACKUP_RECIPIENT"]], check=True)
             backup_seconds = time.monotonic() - started
 
-        pause = self.call("GET", "/internal/publication-control", "admin")
-        paused = self.call("POST", "/internal/publication-control", "admin", {
+        pause = self.call("GET", "/internal/v1/publication-control", "admin")
+        paused = self.call("POST", "/internal/v1/publication-control", "admin", {
             "paused": True, "expected_generation": pause["generation"], "reason": "safety"}, uuid4())
-        self.call("POST", "/internal/publications", "publisher", self.publish_body(self.current()), uuid4(), 409)
-        self.call("POST", f"/internal/publications/{corrected['public_id']}/withdraw", "admin", {
+        self.call("POST", "/internal/v1/publications", "publisher", self.publish_body(self.current()), uuid4(), 409)
+        self.call("POST", f"/internal/v1/publications/{corrected['public_id']}/withdraw", "admin", {
             "expected_revision": corrected["revision"], "reason": "safety"}, uuid4())
         self.call("GET", corrected_path, None, status=410)
         ingest(self.dsn, Namespace(command="pause-source", source_id=self.policy, reason="operator_pause"))
         with self.assertRaisesRegex(IngestionError, "source_inactive"):
             manual_import(self.db, load_source(self.db, self.policy), "SYN-DEMO", b"new", "en")
         self.assertEqual(self.call("GET", "/v1/incidents", None)["items"], [])
-        self.call("POST", "/internal/publication-control", "admin", {
+        self.call("POST", "/internal/v1/publication-control", "admin", {
             "paused": False, "expected_generation": paused["generation"], "reason": "safety"}, uuid4(), 409)
         self.db.execute("UPDATE evidence.publication_control SET paused=false")
         self.assertTrue(self.db.execute("""
@@ -858,7 +895,7 @@ class ReviewAPITests(unittest.TestCase):
         body = self.publish_body(self.current())
 
         def publish():
-            return asyncio.run(request("POST", "/internal/publications", "publisher", body, uuid4()))
+            return asyncio.run(request("POST", "/internal/v1/publications", "publisher", body, uuid4()))
 
         def revoke():
             with psycopg.connect(self.dsn) as db:
@@ -873,13 +910,13 @@ class ReviewAPITests(unittest.TestCase):
         if status == 200:
             self.call("GET", f"/v1/incidents/{result['public_id']}", None, status=410)
         self.assertEqual(self.call("GET", "/v1/incidents", None)["items"], [])
-        self.call("POST", "/internal/publications", "publisher", body, uuid4(), 409)
+        self.call("POST", "/internal/v1/publications", "publisher", body, uuid4(), 409)
 
 
     def test_bounded_filter_cursor_and_targeted_claim_withdrawal(self):
         current = self.publication_policy()
         self.decision(current)
-        first = self.call("POST", "/internal/publications", "publisher", self.publish_body(self.current()), uuid4())
+        first = self.call("POST", "/internal/v1/publications", "publisher", self.publish_body(self.current()), uuid4())
         # A separate fixture claim links the same version; a claim-specific correction must not withdraw it.
         second_id = uuid4()
         self.db.execute("""
@@ -891,11 +928,11 @@ class ReviewAPITests(unittest.TestCase):
             INSERT INTO evidence.claim_evidence SELECT %s,1,span_id,relationship
             FROM evidence.claim_evidence WHERE claim_id=%s AND claim_revision=1
             """, (second_id, self.ref.claim_id))
-        second_path = f"/internal/reviews/{second_id}"
+        second_path = f"/internal/v1/reviews/{second_id}"
         current = self.call("GET", second_path)
         self.call("POST", second_path+"/decision", body=self.input(
             current, action="approve", expected_decision=None), key=uuid4())
-        second = self.call("POST", "/internal/publications", "publisher",
+        second = self.call("POST", "/internal/v1/publications", "publisher",
                            self.publish_body(self.call("GET", second_path)), uuid4())
         dated = self.call("GET", "/v1/incidents?from=2024-01-01&to=2024-12-31&harm_type=injured", None)
         self.assertEqual([item["id"] for item in dated["items"]], [second["public_id"]])

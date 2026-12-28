@@ -9,6 +9,8 @@ import 'package:tracker_flutter/features/reader/reader_api.dart';
 import 'package:tracker_flutter/features/reader/reader_content.dart';
 import 'package:tracker_flutter/features/reader/reader_data.dart';
 
+import 'api_fixture.dart';
+
 void main() {
   final fixture = jsonDecode(readerDemoFixture) as Map<String, dynamic>;
   final page = (fixture['pages'] as List).first as Map<String, dynamic>;
@@ -23,6 +25,8 @@ void main() {
         origin,
         client: MockClient((request) async {
           expect(request.url.origin, origin.origin);
+          expect(request.headers['x-tracker-build'], '2');
+          expect(request.headers['x-tracker-environment'], 'demo');
           expect(
             request.headers.keys.map((key) => key.toLowerCase()),
             isNot(contains('authorization')),
@@ -34,10 +38,10 @@ void main() {
               'contention': 'disputed',
               'cursor': 'opaque_cursor',
             });
-            return http.Response(jsonEncode(page), 200);
+            return apiResponse(jsonEncode(page), 200);
           }
           expect(request.url.path, '/v1/incidents/$id');
-          return http.Response(jsonEncode(details[id]), 200);
+          return apiResponse(jsonEncode(details[id]), 200);
         }),
       );
       addTearDown(api.close);
@@ -57,7 +61,7 @@ void main() {
   );
 
   test('unknown status, mismatched IDs, restricted access and withdrawal fail closed', () async {
-    var result = http.Response(
+    var result = apiResponse(
       jsonEncode({'code': 'withdrawn', 'request_id': 'test'}),
       410,
     );
@@ -77,16 +81,63 @@ void main() {
     await expectLater(api.detail(id), throwsA(isA<ReaderFailure>()));
     final detail = jsonDecode(jsonEncode(details[id])) as Map<String, dynamic>;
     (detail['summary'] as Map)['id'] = 'r_0000000000000000';
-    result = http.Response(jsonEncode(detail), 200);
+    result = apiResponse(jsonEncode(detail), 200);
     await expectLater(api.detail(id), throwsA(isA<ReaderFailure>()));
     final changed = jsonDecode(jsonEncode(page)) as Map<String, dynamic>;
     (changed['items'][0] as Map)['support_labels'] = ['future_status'];
-    result = http.Response(jsonEncode(changed), 200);
+    result = apiResponse(jsonEncode(changed), 200);
     await expectLater(api.page({}, null), throwsA(isA<ReaderFailure>()));
     changed['items'] = List.filled(readerPageSize + 1, page['items'][0]);
-    result = http.Response(jsonEncode(changed), 200);
+    result = apiResponse(jsonEncode(changed), 200);
     await expectLater(api.page({}, null), throwsA(isA<ReaderFailure>()));
   });
+
+  test(
+    'a build floor and rollback suppress evidence and explain access loss',
+    () async {
+      var result = http.Response(jsonEncode(details[id]), 200);
+      final api = ReaderApi(origin, client: MockClient((_) async => result));
+      addTearDown(api.close);
+      await expectLater(
+        api.detail(id),
+        throwsA(
+          isA<ReaderFailure>().having(
+            (e) => e.message,
+            'message',
+            contains('server version could not be verified'),
+          ),
+        ),
+      );
+      result = apiResponse('{"minimum_build":3}', 426);
+      await expectLater(
+        api.detail(id),
+        throwsA(
+          isA<ReaderFailure>().having(
+            (e) => e.message,
+            'message',
+            contains('Update the tracker'),
+          ),
+        ),
+      );
+      result = http.Response(
+        jsonEncode(details[id]),
+        200,
+        headers: {...compatibleHeaders, 'x-tracker-environment': 'production'},
+      );
+      await expectLater(
+        api.detail(id),
+        throwsA(
+          isA<ReaderFailure>().having(
+            (e) => e.message,
+            'message',
+            contains('different release environment'),
+          ),
+        ),
+      );
+      result = apiResponse(jsonEncode(details[id]), 200);
+      expect((await api.detail(id)).summary.id, id);
+    },
+  );
 
   test('only reviewed HTTPS public citation destinations are launchable', () {
     expect(

@@ -9,12 +9,15 @@ import 'package:tracker_flutter/features/review/review_api.dart';
 import 'package:tracker_flutter/features/review/review_editor.dart';
 import 'package:tracker_flutter/features/review/review_workspace.dart';
 
+import 'api_fixture.dart';
+
 const claimId = '00000000-0000-4000-8000-000000000001';
 const versionId = '00000000-0000-4000-8000-000000000002';
 const spanId = '00000000-0000-4000-8000-000000000003';
 
 class FakeReview {
   bool revoked = false;
+  bool rolledBack = false;
   bool blocked = false;
   bool approved = false;
   bool publisher = false;
@@ -27,11 +30,8 @@ class FakeReview {
   int receipts = 0;
   String? key;
 
-  http.Response response(Object value, [int status = 200]) => http.Response(
-    jsonEncode(value),
-    status,
-    headers: {'content-type': 'application/json'},
-  );
+  http.Response response(Object value, [int status = 200]) =>
+      http.Response(jsonEncode(value), status, headers: compatibleHeaders);
 
   ReviewObject detail() => {
     'claim': {
@@ -117,14 +117,20 @@ class FakeReview {
     Uri.parse('https://record.example'),
     client: MockClient((request) async {
       expect(request.headers['x-review-workspace'], '1');
+      expect(request.headers['x-tracker-build'], '2');
+      expect(request.headers['x-tracker-environment'], 'demo');
+      if (rolledBack) {
+        expect(request.url.path, '/internal/v1/review-session');
+        return http.Response('{"detail":"Not Found"}', 404);
+      }
       if (revoked) return response({'detail': 'session_invalid'}, 401);
-      if (request.url.path == '/internal/review-session') {
+      if (request.url.path == '/internal/v1/review-session') {
         return response({
           'actor_id': 'reviewer',
           'roles': ['reviewer', if (publisher) 'publisher'],
         });
       }
-      if (request.url.path == '/internal/source-health') {
+      if (request.url.path == '/internal/v1/source-health') {
         return response({
           'items': [
             {
@@ -147,7 +153,7 @@ class FakeReview {
           'coverage': 'English only',
         });
       }
-      if (request.url.path == '/internal/source-followups') {
+      if (request.url.path == '/internal/v1/source-followups') {
         return response({
           'items': [
             {
@@ -161,7 +167,7 @@ class FakeReview {
           'next': null,
         });
       }
-      if (request.url.path == '/internal/source-followups/123/claims') {
+      if (request.url.path == '/internal/v1/source-followups/123/claims') {
         return response({
           'items': [
             {
@@ -174,7 +180,7 @@ class FakeReview {
           'next': null,
         });
       }
-      if (request.url.path == '/internal/reviews') {
+      if (request.url.path == '/internal/v1/reviews') {
         return response({
           'items': [
             {
@@ -189,12 +195,12 @@ class FakeReview {
           'next': null,
         });
       }
-      if (request.url.path == '/internal/reviews/$claimId') {
+      if (request.url.path == '/internal/v1/reviews/$claimId') {
         return response(detail());
       }
-      if (request.url.path.startsWith('/internal/receipts/')) {
+      if (request.url.path.startsWith('/internal/v1/receipts/')) {
         receipts++;
-        expect(request.url.path, '/internal/receipts/$key');
+        expect(request.url.path, '/internal/v1/receipts/$key');
         return response({'decision_id': 'decision-id'});
       }
       if (request.method == 'POST') {
@@ -209,7 +215,7 @@ class FakeReview {
         expect(body['revision'], revision);
         expect(body['input_hash'], 'input-$revision');
         expect(body['preview_hash'], 'preview-$revision');
-        if (request.url.path == '/internal/publications') {
+        if (request.url.path == '/internal/v1/publications') {
           expect(body['publication_hash'], 'release-hash');
           expect(body['expected_revision'], isNull);
           published = true;
@@ -360,6 +366,24 @@ void main() {
       expect(find.text('Sign in'), findsOneWidget);
       expect(find.textContaining(versionId), findsNothing);
       expect(find.text('Claim revision 2'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'an API rollback hides review and disables writes without a sign-in prompt',
+    (tester) async {
+      final fake = FakeReview();
+      await start(tester, fake);
+      await claimTop(tester);
+      expect(find.text('Claim revision 1'), findsOneWidget);
+      fake.rolledBack = true;
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Update the tracker'), findsOneWidget);
+      expect(find.text('Claim revision 1'), findsNothing);
+      expect(find.text('Sign in'), findsNothing);
+      expect(fake.writes, 0);
       await tester.pumpWidget(const SizedBox());
     },
   );

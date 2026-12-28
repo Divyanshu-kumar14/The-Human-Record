@@ -41,9 +41,23 @@ jobs:
           flutter-version-file: apps/tracker_flutter/pubspec.yaml
           cache: true
       - run: flutter pub get --enforce-lockfile
+      - name: Verify the API build identifier matches the app package
+        run: |
+          build=$(sed -nE 's/^version: [^+]+\+([0-9]+)$/\1/p' pubspec.yaml)
+          test -n "$build"
+          grep -Fxq "const trackerBuild = '$build';" lib/app/api_compatibility.dart
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
+      - name: Export the resolved Dart dependency inventory
+        run: |
+          flutter pub deps --no-dev --json > "$RUNNER_TEMP/reader-dependencies.json"
+          python3 -m json.tool "$RUNNER_TEMP/reader-dependencies.json" > /dev/null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reader-dependency-inventory
+          path: ${{ runner.temp }}/reader-dependencies.json
+          if-no-files-found: error
 
   smoke:
     name: ${{ matrix.target }} smoke
@@ -76,7 +90,7 @@ jobs:
         if: matrix.target == 'android'
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '21.0.13+2'
           cache: gradle
           cache-dependency-path: |
             apps/tracker_flutter/android/**/*.gradle.kts

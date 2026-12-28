@@ -10,6 +10,9 @@ final class ReaderLocation {
   const ReaderLocation(this.page, [this.publicId]);
 
   factory ReaderLocation.fromUri(Uri uri) {
+    if (uri.hasScheme || uri.hasAuthority || uri.hasQuery || uri.hasFragment) {
+      return const ReaderLocation(ReaderPage.missing);
+    }
     final segments = uri.pathSegments;
     if (segments.length == 2 &&
         segments.first == 'records' &&
@@ -111,6 +114,7 @@ final class ReaderRouter extends RouterDelegate<ReaderLocation>
         MaterialPage<void>(
           key: const ValueKey('review-workspace'),
           child: ReviewEntry(
+            environment: environment,
             exit: () => Router.navigate(
               context,
               () => _open(const ReaderLocation(ReaderPage.records)),

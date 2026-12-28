@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'browser.dart';
 import 'review_api.dart';
 import 'review_editor.dart';
+import 'source_health.dart';
 
 class ReviewWorkspace extends StatefulWidget {
   const ReviewWorkspace({
@@ -987,6 +988,12 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
 
   Widget _queue() => _panel([
     _heading('Review queue'),
+    OutlinedButton(
+      onPressed: _busy
+          ? null
+          : () => _show((context) => SourceHealthDialog(api: widget.api)),
+      child: const Text('Source health'),
+    ),
     for (final row in _items)
       ListTile(
         selected: row['claim_id'] == _detail?.id,

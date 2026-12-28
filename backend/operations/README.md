@@ -12,6 +12,8 @@ Use a dedicated PostgreSQL 17 cluster, approved synthetic fixture corpus, and se
 
 ## Staffed operations
 
+For the controlled pilot, follow the [source health and evidence monitoring runbook](source-health.md) before enabling any external citation checks.
+
 Run the following from a trusted operator host with its owner DSN in `DATABASE_URL`:
 
 ```sh

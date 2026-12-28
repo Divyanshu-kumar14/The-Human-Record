@@ -124,6 +124,56 @@ class FakeReview {
           'roles': ['reviewer', if (publisher) 'publisher'],
         });
       }
+      if (request.url.path == '/internal/source-health') {
+        return response({
+          'items': [
+            {
+              'source_id': 'synthetic-source',
+              'organization': 'Synthetic source',
+              'owner': 'Synthetic editor',
+              'state': 'active',
+              'documents': 1,
+              'captured_versions': 2,
+              'monitored_documents': 1,
+              'unavailable_documents': 0,
+              'unchecked_or_unhealthy_documents': 1,
+              'unmonitored_public_links': 0,
+              'pending_followups': 1,
+              'policy_version': 'test-1',
+              'retention_days': 30,
+            },
+          ],
+          'next': null,
+          'coverage': 'English only',
+        });
+      }
+      if (request.url.path == '/internal/source-followups') {
+        return response({
+          'items': [
+            {
+              'job_id': 123,
+              'source_id': 'synthetic-source',
+              'owner': 'Synthetic editor',
+              'reason': 'source_version_changed',
+              'affected_links': 1,
+            },
+          ],
+          'next': null,
+        });
+      }
+      if (request.url.path == '/internal/source-followups/123/claims') {
+        return response({
+          'items': [
+            {
+              'claim_id': claimId,
+              'claim_revision': 1,
+              'version_id': versionId,
+              'latest_revision': 2,
+            },
+          ],
+          'next': null,
+        });
+      }
       if (request.url.path == '/internal/reviews') {
         return response({
           'items': [
@@ -214,6 +264,21 @@ Future<void> claimTop(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('source health routes owner and affected revision', (
+    tester,
+  ) async {
+    await start(tester, FakeReview());
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Source health'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Synthetic editor'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Follow-ups'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('source_version_changed · synthetic-source'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Evidence $versionId'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test('draft count and date validation preserves unknowns', () {
     expect(
       parseChanges({

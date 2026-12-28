@@ -8,7 +8,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.rows import dict_row
 
-from backend.ingestion import feed, queue, store
+from backend.ingestion import feed, monitor, queue, store
 from backend.migrate import migrate
 
 RSS = b"""<rss version="2.0"><channel><language>en</language><item>
@@ -207,3 +207,42 @@ class IngestionTests(unittest.TestCase):
         self.assertEqual(self.jobs("screen_version"), [])
         self.assertIsNone(self.db.execute("SELECT 1 FROM evidence.documents WHERE source_id = %s",
                                          (self.source_id,)).fetchone())
+
+    def test_monitor_permission_expiry_and_inflight_change_fail_closed(self):
+        policy = self.source_id + "-approved"
+        self.db.execute("""
+            INSERT INTO evidence.policy_versions(version,rules,effective_on,reason,approved_by,approved_at)
+            VALUES (%s,'{}',current_date,'Synthetic approval','Test owner',now())
+            """, (policy,))
+        self.db.execute("""
+            UPDATE evidence.source_registry SET connector_type='manual',policy_version=%s,
+                public_citation_allowed=true,permission_expires_at=now()+interval '1 day'
+            WHERE source_id=%s
+            """, (policy, self.source_id))
+        source = store.load_source(self.db, self.source_id)
+        original = b"10 civilians were injured."
+        version, reason = store.manual_import(self.db, source, "MON-1", original, "en",
+                                              citation="https://source.example/report")
+        self.assertIsNone(reason)
+        monitor.register(self.db, source, "MON-1")
+        self.db.commit()
+
+        def expire_during_fetch(*_):
+            self.db.execute("UPDATE evidence.source_registry SET permission_expires_at=now()-interval '1 second' WHERE source_id=%s",
+                            (self.source_id,))
+            self.db.commit()
+            return b"20 civilians were injured."
+
+        with patch.object(monitor, "fetch_content", side_effect=expire_during_fetch):
+            self.assertEqual(monitor.work_once(self.dsn), "stale")
+        self.assertEqual(self.db.execute("SELECT latest_version_id FROM evidence.documents WHERE source_id=%s",
+                                         (self.source_id,)).fetchone()["latest_version_id"], version)
+        self.db.commit()
+        with patch.object(monitor, "fetch_content") as fetch:
+            self.assertEqual(monitor.work_once(self.dsn), "idle")
+            fetch.assert_not_called()
+        source = store.load_source(self.db, self.source_id)
+        self.assertEqual((source["state"], source["pause_reason"]), ("paused", "permission_expired"))
+        with self.assertRaisesRegex(feed.IngestionError, "source_inactive"):
+            monitor.register(self.db, source, "MON-1")
+        self.db.commit()

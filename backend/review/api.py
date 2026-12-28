@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.matching import store as matching
+from backend.operations import source_health
 from backend.publication import store as publication
 from . import auth, store
 from .session import authorization as browser_authorization
@@ -235,6 +236,9 @@ def queue(authorization: Authorization = None, limit: Annotated[int, Query(ge=1,
                         WHERE (e.claim_id,e.claim_revision)=(c.claim_id,c.revision) AND e.sensitivity='restricted') THEN 0
                     WHEN EXISTS (SELECT 1 FROM evidence.review_evidence e
                         WHERE (e.claim_id,e.claim_revision)=(c.claim_id,c.revision) AND NOT e.eligible)
+                        OR EXISTS (SELECT 1 FROM evidence.source_followup_claims a
+                            JOIN evidence.operator_source_followups j USING(job_id)
+                            WHERE a.claim_id=c.claim_id AND j.state='pending')
                         OR EXISTS (SELECT 1 FROM evidence.review_flags f
                         WHERE f.claim_id=c.claim_id AND f.resolved_at IS NULL AND f.kind='source_change') THEN 1
                     WHEN EXISTS (SELECT 1 FROM evidence.review_flags f
@@ -254,6 +258,32 @@ def queue(authorization: Authorization = None, limit: Annotated[int, Query(ge=1,
         return {"items": items, "next": {"after_priority": items[-1]["priority"],
                     "after_id": items[-1]["claim_id"]} if len(rows) > limit else None}
     return execute(authorization, "reviewer", "queue_read", work=read)
+
+
+@router.get("/source-health")
+def source_health_page(authorization: Authorization = None,
+                       limit: Annotated[int, Query(ge=1, le=50)] = 25,
+                       after: Annotated[str, Query(max_length=255)] = ""):
+    return execute(authorization, "reviewer|administrator", "source_health_read",
+                   work=lambda db, actor: source_health.sources(db, after, limit))
+
+
+@router.get("/source-followups")
+def source_followups(authorization: Authorization = None,
+                     limit: Annotated[int, Query(ge=1, le=50)] = 25,
+                     source_id: Annotated[str, Query(max_length=255)] = "",
+                     after: Annotated[int, Query(ge=0)] = 0):
+    return execute(authorization, "reviewer|administrator", "source_followups_read",
+                   work=lambda db, actor: source_health.followups(db, source_id, after, limit))
+
+
+@router.get("/source-followups/{job_id}/claims")
+def source_followup_claims(job_id: int, authorization: Authorization = None,
+                           limit: Annotated[int, Query(ge=1, le=50)] = 25,
+                           after_claim: UUID = UUID(int=0), after_revision: Annotated[int, Query(ge=0)] = 0,
+                           after_version: UUID = UUID(int=0)):
+    return execute(authorization, "reviewer|administrator", "source_followup_claims_read",
+                   work=lambda db, actor: source_health.affected(db, job_id, after_claim, after_revision, after_version, limit))
 
 
 @router.get("/reviews/{claim_id}")

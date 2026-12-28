@@ -10,18 +10,23 @@ from psycopg.rows import dict_row
 
 from .ingestion.feed import IngestionError
 from .ingestion.queue import replay, schedule, work_once
+from .ingestion import monitor
 from .ingestion.store import (
-    approve_text, load_source, manual_import, mark_citation_unavailable, max_payload, purge_expired, require_active,
+    approve_text, load_source, manual_import, mark_citation_unavailable, max_payload, pause_source, purge_expired, require_active,
 )
 
 
 def parser():
     cli = argparse.ArgumentParser(description="Trusted operator commands for evidence ingestion")
     commands = cli.add_subparsers(dest="command", required=True)
-    for name in ("schedule", "work-once"):
+    for name in ("schedule", "work-once", "monitor-once"):
         commands.add_parser(name)
     commands.add_parser("replay").add_argument("job_id", type=int)
-    for name in ("import-text", "approve-text", "pause-source", "citation-unavailable", "purge-expired"):
+    followup = commands.add_parser("complete-followup")
+    followup.add_argument("job_id", type=int)
+    followup.add_argument("--reviewed", action="store_true", required=True,
+                          help="Attest that the owner investigated the change and routed the affected revisions")
+    for name in ("import-text", "approve-text", "pause-source", "citation-unavailable", "purge-expired", "monitor-citation"):
         command = commands.add_parser(name)
         command.add_argument("source_id")
         if name in ("import-text", "approve-text"):
@@ -30,8 +35,11 @@ def parser():
                                  help="Attest that the exact text is permitted and safe to retain for review")
             command.add_argument("--language", required=True)
             command.add_argument("--citation")
-        if name in ("import-text", "citation-unavailable"):
+        if name in ("import-text", "citation-unavailable", "monitor-citation"):
             command.add_argument("reference")
+        if name == "monitor-citation":
+            command.add_argument("--reviewed", action="store_true", required=True,
+                                 help="Attest current exact report, permitted HTTPS access and source approval")
         if name == "import-text":
             command.add_argument("--published-on", type=date.fromisoformat)
         if name == "approve-text":
@@ -44,23 +52,32 @@ def parser():
 def execute(dsn: str, args):
     if args.command == "work-once":
         return work_once(dsn)
+    if args.command == "monitor-once":
+        return monitor.work_once(dsn)
     with psycopg.connect(dsn, row_factory=dict_row) as db:
         if args.command == "schedule":
             return schedule(db)
         if args.command == "replay":
             return "queued" if replay(db, args.job_id) else "not_replayable"
+        if args.command == "complete-followup":
+            completed = db.execute("""
+                UPDATE evidence.jobs SET state='done' WHERE job_id=%s AND state='pending'
+                    AND kind IN ('review_source','review_document') RETURNING job_id
+                """, (args.job_id,)).fetchone()
+            if completed is None:
+                return "not_pending_followup"
+            db.execute("""
+                INSERT INTO evidence.review_audit(action,reason,after_ref)
+                VALUES ('source_followup_completed','source_change',jsonb_build_object('job_id',%s::bigint,'operator',current_user))
+                """, (args.job_id,))
+            return "followup_completed"
         source = load_source(db, args.source_id)
         if args.command == "pause-source":
-            db.execute("""
-                UPDATE evidence.source_registry SET state = 'paused', pause_reason = %(reason)s,
-                    approved_by = CASE WHEN %(revoked)s THEN NULL ELSE approved_by END,
-                    reviewed_at = CASE WHEN %(revoked)s THEN NULL ELSE reviewed_at END,
-                    archive_allowed = archive_allowed AND NOT %(revoked)s,
-                    external_processing_allowed = external_processing_allowed AND NOT %(revoked)s,
-                    public_citation_allowed = public_citation_allowed AND NOT %(revoked)s
-                WHERE source_id = %(source_id)s
-                """, {"reason": args.reason, "source_id": args.source_id, "revoked": args.reason == "permission_revoked"})
+            pause_source(db, args.source_id, args.reason)
             return "paused"
+        if args.command == "monitor-citation":
+            monitor.register(db, source, args.reference)
+            return "monitor_registered"
         if args.command == "citation-unavailable":
             mark_citation_unavailable(db, source, args.reference)
             return "recorded"

@@ -10,15 +10,37 @@ SAFE_REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 
 
 def load_source(db, source_id: str):
-    source = db.execute("SELECT * FROM evidence.source_registry WHERE source_id = %s FOR UPDATE", (source_id,)).fetchone()
+    source = db.execute("""
+        SELECT *, (permission_expires_at IS NULL OR permission_expires_at > clock_timestamp()) AS permission_valid
+        FROM evidence.source_registry WHERE source_id = %s FOR UPDATE
+        """, (source_id,)).fetchone()
     if source is None:
         raise IngestionError("source_unknown")
     return source
 
 
 def require_active(source):
-    if source["state"] != "active":
+    if source["state"] != "active" or not source["permission_valid"]:
         raise IngestionError("source_inactive")
+
+
+def pause_source(db, source_id, reason):
+    db.execute("""
+        UPDATE evidence.source_registry SET state='paused', pause_reason=%(reason)s,
+            approved_by=CASE WHEN %(revoked)s THEN NULL ELSE approved_by END,
+            reviewed_at=CASE WHEN %(revoked)s THEN NULL ELSE reviewed_at END,
+            archive_allowed=archive_allowed AND NOT %(revoked)s,
+            external_processing_allowed=external_processing_allowed AND NOT %(revoked)s,
+            public_citation_allowed=public_citation_allowed AND NOT %(revoked)s
+        WHERE source_id=%(source_id)s
+        """, {"source_id": source_id, "reason": reason, "revoked": reason == "permission_revoked"})
+
+
+def expire_permissions(db):
+    return db.execute("""
+        UPDATE evidence.source_registry SET state='paused', pause_reason='permission_expired'
+        WHERE state='active' AND permission_expires_at <= clock_timestamp()
+        """).rowcount
 
 
 def max_payload(source) -> int:

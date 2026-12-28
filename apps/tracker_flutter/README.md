@@ -42,6 +42,6 @@ GitHub Actions runs the shared checks and builds each demo target independently.
 | Linux x86_64 | Ubuntu 24.04 in CI with clang, CMake, Ninja, pkg-config, GTK 3 and the C++ development libraries | `flutter build linux --release --dart-define=APP_ENV=demo` → `build/linux/x64/release/bundle/` |
 | iOS/iPadOS | macOS 15 with Xcode 26.3 in CI | `flutter build ios --debug --simulator --dart-define=APP_ENV=demo`. See the [candidate runbook](ios/CANDIDATE.md) for signed builds. |
 | macOS | macOS with Xcode and target signing provisioning | Setup and target-specific smoke builds belong to the macOS release task |
-| Windows | Windows with Visual Studio and the Desktop development with C++ workload | Setup and target-specific smoke builds belong to the native release task |
+| Windows x64 | Windows Server 2025 with Visual Studio 2026 and the C++ desktop workload | `flutter build windows --release --dart-define=APP_ENV=demo` → `build/windows/x64/runner/Release/`. See the [candidate runbook](windows/CANDIDATE.md) for signed MSIX builds. |
 
 The Linux workflow archives its bundle as a tarball to preserve executable permissions. The Android smoke artifact is a debug APK.

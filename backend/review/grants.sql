@@ -33,3 +33,5 @@ GRANT DELETE ON evidence.publication_dependencies TO human_record_review;
 GRANT SELECT ON evidence.publication_control TO human_record_review;
 GRANT UPDATE (paused,generation) ON evidence.publication_control TO human_record_review;
 GRANT UPDATE (reconciled_at) ON evidence.publication_outbox TO human_record_review;
+GRANT SELECT ON evidence.operator_source_health, evidence.operator_source_followups,
+    evidence.operator_citation_health, evidence.source_followup_claims TO human_record_review;

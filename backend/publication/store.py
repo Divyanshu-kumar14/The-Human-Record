@@ -106,6 +106,8 @@ def inspect(db, current):
                 ("document", "document_id"), ("source", "source_id"), ("version", "version_id")))
             if e["eligible"]:
                 expiries.append(datetime.fromisoformat(e["screened_at"]) + timedelta(days=e["retention_days"]))
+                if e.get("permission_expires_at"):
+                    expiries.append(datetime.fromisoformat(e["permission_expires_at"]))
     if len(regions) > 1:
         result["blockers"].append("public_region_conflict")
     when = periods[0] if all(p == periods[0] for p in periods) else {"precision": "unknown", "start": None, "end": None}

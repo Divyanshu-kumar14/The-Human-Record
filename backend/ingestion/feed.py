@@ -129,7 +129,10 @@ def request(url: str, host: str, address: str, limit: int, timeout: float):
 
 
 def fetch_feed(url: str, hosts, content_types, max_bytes: int) -> bytes:
-    allowed_types = RSS_TYPES.intersection(content_types)
+    return fetch_content(url, hosts, RSS_TYPES.intersection(content_types), max_bytes)
+
+
+def fetch_content(url: str, hosts, allowed_types, max_bytes: int) -> bytes:
     if not allowed_types or max_bytes < 1:
         raise IngestionError("fetch_type_disallowed")
     limit = min(max_bytes, MAX_BYTES)
@@ -145,7 +148,9 @@ def fetch_feed(url: str, hosts, content_types, max_bytes: int) -> bytes:
                 raise IngestionError("redirect_disallowed")
             url = urljoin(url, metadata["redirect_url"])
             continue
-        if status in (401, 403, 404, 410):
+        if status in (401, 402, 403, 451):
+            raise IngestionError("source_access_denied")
+        if status in (404, 410):
             raise IngestionError("source_unavailable")
         if status in (408, 425, 429) or 500 <= status < 600:
             raise IngestionError("source_temporary_failure", retryable=True)

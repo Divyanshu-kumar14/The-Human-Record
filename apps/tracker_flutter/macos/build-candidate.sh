@@ -25,7 +25,6 @@ if [[ "$app_environment" == staging ]]; then
   fi
 fi
 
-umask 077
 temp=$(mktemp -d "${RUNNER_TEMP:?Run on the configured macOS runner}/macos-candidate.XXXXXX")
 keychain="$temp/distribution.keychain-db"
 app_pid=
@@ -40,8 +39,11 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ "$app_environment" == staging ]]; then
-  printf '%s' "$MACOS_DEVELOPER_ID_P12_BASE64" | base64 --decode > "$temp/distribution.p12"
-  printf '%s' "$MACOS_NOTARY_KEY_BASE64" | base64 --decode > "$temp/notary.p8"
+  (
+    umask 077
+    printf '%s' "$MACOS_DEVELOPER_ID_P12_BASE64" | base64 --decode > "$temp/distribution.p12"
+    printf '%s' "$MACOS_NOTARY_KEY_BASE64" | base64 --decode > "$temp/notary.p8"
+  )
   password=$MACOS_DEVELOPER_ID_P12_PASSWORD
   unset MACOS_DEVELOPER_ID_P12_BASE64 MACOS_DEVELOPER_ID_P12_PASSWORD MACOS_NOTARY_KEY_BASE64
 fi
@@ -53,7 +55,7 @@ app="build/macos/Build/Products/Release/The Human Record.app"
 executable="$app/Contents/MacOS/The Human Record"
 frameworks="$app/Contents/Frameworks"
 for binary in "$executable" "$frameworks/App.framework/App" "$frameworks/FlutterMacOS.framework/FlutterMacOS"; do
-  lipo -verify_arch arm64 x86_64 "$binary"
+  lipo "$binary" -verify_arch arm64 x86_64
 done
 
 if [[ "$app_environment" == staging ]]; then

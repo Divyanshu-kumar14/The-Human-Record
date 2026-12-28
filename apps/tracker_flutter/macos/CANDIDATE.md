@@ -7,11 +7,13 @@ The release app uses App Sandbox and outbound networking. Approved citations ope
 ## Sign and notarize
 
 1. Provision the restricted staging API and set the approved HTTPS origin in `lib/app/app_config.dart`. Verify the reader and compatibility endpoint before building.
-2. Protect the `macos-staging` GitHub environment with a required reviewer and deployment from `main`. Set `MACOS_TEAM_ID`, `MACOS_NOTARY_KEY_ID`, and `MACOS_NOTARY_ISSUER`. Store the approved Developer ID Application identity in `MACOS_DEVELOPER_ID_P12_BASE64` and `MACOS_DEVELOPER_ID_P12_PASSWORD`. Store the approved team App Store Connect key used for notarization in `MACOS_NOTARY_KEY_BASE64`.
-3. Dispatch the [macOS candidate workflow](../../../.github/workflows/macos-candidate.yml) on `main` and approve the staging job. The workflow signs the app with hardened runtime and timestamps, signs the disk image, submits it to Apple, staples the accepted ticket, and checks Gatekeeper. Download the DMG, notarization result, checksum and Dart dependency inventory. Generate the SBOM from the packaged app and inventory, including native libraries.
+2. Set `MACOS_TEAM_ID`, `MACOS_NOTARY_KEY_ID`, and `MACOS_NOTARY_ISSUER`. Supply the approved Developer ID Application identity through `MACOS_DEVELOPER_ID_P12_BASE64` and `MACOS_DEVELOPER_ID_P12_PASSWORD`. Supply the approved team App Store Connect key through `MACOS_NOTARY_KEY_BASE64`.
+3. In an approved private release repository, configure those variables and secrets in the protected `macos-staging` environment. Restrict deployment to `main` with a required reviewer. Dispatch the [macOS candidate workflow](../../../.github/workflows/macos-candidate.yml) on `main` and approve the staging job. Workflow artifacts are accessible to repository readers. From a public repository, use an isolated release Mac with Xcode 26.3 and supply the same settings from the approved secret store. Set `RUNNER_TEMP` to a private temporary directory, run `flutter pub get --enforce-lockfile` and `bash macos/build-candidate.sh` from `apps/tracker_flutter`, and move the output directory `macos-staging-candidate` to the approved release store.
 4. On a clean Mac, run `shasum -a 256 -c SHA256SUMS`, `xcrun stapler validate TheHumanRecord-macOS.dmg`, and `spctl --assess --type open --context context:primary-signature TheHumanRecord-macOS.dmg`. Mount the DMG and copy the app to Applications before launching.
 
 [Apple’s macOS packaging guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) · [Apple’s notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+
+Retain the notarization result, checksum and Dart dependency inventory with the signed DMG. Generate the SBOM from the packaged app and inventory, including native libraries.
 
 ## Installed candidate sign-off
 

@@ -85,7 +85,7 @@ if [[ "$app_environment" == staging ]]; then
 fi
 
 codesign --verify --deep --strict "$app"
-codesign -d --entitlements - "$app" > "$temp/entitlements.plist"
+codesign -d --entitlements - --xml "$app" > "$temp/entitlements.plist"
 python3 -E - "$app/Contents/Info.plist" "$temp/entitlements.plist" <<'PY'
 import plistlib
 import sys

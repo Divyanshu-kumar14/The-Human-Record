@@ -69,7 +69,7 @@ Before re-enabling service:
 | Systemic publication concern | Administrator pauses publishing from reviewer workspace | New or changed publication rejected, withdrawal still available |
 | Untrusted correction report | Receive only through approved private channel; isolate and escalate any identifying or threatening material | Safe reference, restricted handling and owner decision; fresh review before any replacement |
 
-For a correction, participants should supply the opaque public record ID, displayed source/version and concise issue through the approved private channel. Do not request identifying details or original documents in public channels. Urgent safety concerns go directly to the on-duty correction owner. The channel and owner must be confirmed with each participant before admitting them to the shared demo; in-app intake belongs to T15.
+For a correction, participants should supply the opaque public record ID, displayed source/version and concise issue through the approved private channel. Do not request identifying details or original documents in public channels. Urgent safety concerns go directly to the on-duty correction owner. Confirm the channel and owner before admitting participants. Follow the [staffed correction runbook](corrections.md) before enabling in-app intake.
 
 ## Rehearse locally
 

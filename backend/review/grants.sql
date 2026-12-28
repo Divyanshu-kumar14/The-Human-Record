@@ -25,7 +25,7 @@ GRANT UPDATE (closed_by) ON evidence.incident_claims TO human_record_review;
 GRANT UPDATE (revision) ON evidence.claim_revisions TO human_record_review;
 GRANT USAGE ON SCHEMA reader TO human_record_review;
 GRANT SELECT, INSERT ON reader.records, reader.snapshots TO human_record_review;
-GRANT UPDATE (revision,withdrawn,valid_until,review_after) ON reader.records TO human_record_review;
+GRANT UPDATE (revision,withdrawn,valid_until,review_after,correction_review_required) ON reader.records TO human_record_review;
 GRANT SELECT, INSERT, UPDATE ON reader.methodology TO human_record_review;
 GRANT SELECT, INSERT ON evidence.publication_subjects, evidence.publication_dependencies,
     evidence.publication_outbox TO human_record_review;
@@ -35,3 +35,6 @@ GRANT UPDATE (paused,generation) ON evidence.publication_control TO human_record
 GRANT UPDATE (reconciled_at) ON evidence.publication_outbox TO human_record_review;
 GRANT SELECT ON evidence.operator_source_health, evidence.operator_source_followups,
     evidence.operator_citation_health, evidence.source_followup_claims TO human_record_review;
+GRANT SELECT ON evidence.corrections TO human_record_review;
+GRANT UPDATE (description,acknowledged_at,withheld_revision,closed_at,disposition)
+    ON evidence.corrections TO human_record_review;

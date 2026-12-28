@@ -4,6 +4,7 @@ import os
 import subprocess
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from statistics import quantiles
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -623,6 +624,88 @@ class ReviewAPITests(unittest.TestCase):
         self.db.execute("UPDATE evidence.review_principals SET roles='{}' WHERE actor_id=%s", (self.roles["second"],))
         self.call("GET", f"/v1/incidents/{result['public_id']}", None, status=410)
 
+    def test_staffed_corrections_private_rate_limited_and_require_fresh_review(self):
+        path = "/v1/corrections"
+        self.assertFalse(self.call("GET", path, None)["enabled"])
+        body = {"public_id": "r_0000000000000000", "description": "Synthetic private report", "urgent": True}
+        self.call("POST", path, None, body, uuid4(), 503)
+        if not self.db.execute("SELECT 1 FROM pg_roles WHERE rolname='human_record_intake'").fetchone():
+            self.db.execute("CREATE ROLE human_record_intake NOLOGIN")
+        self.db.execute(Path("backend/operations/correction-grants.sql").read_text(), prepare=False)
+        self.db.execute("DELETE FROM evidence.correction_limits")
+        config = {"CORRECTION_DATABASE_URL": self.dsn + "?options=-crole%3Dhuman_record_intake",
+                  "CORRECTION_INTAKE_UNTIL": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
+        with patch.dict(os.environ, config):
+            self.assertFalse(self.call("GET", path, None)["enabled"])
+            self.call("POST", path, None, body, uuid4(), 503)
+            self.db.execute("""
+                UPDATE evidence.review_principals SET roles=array_append(roles,'moderator')
+                WHERE actor_id=ANY(%s)
+                """, ([self.roles["first"], self.roles["second"]],))
+            public, _ = self.release()
+            record = f"/v1/incidents/{public['public_id']}"
+            body["public_id"] = public["public_id"]
+            self.assertTrue(self.call("GET", path, None)["enabled"])
+            for description, status in (("<script>alert(1)</script>", 422), ("a"*9000, 413)):
+                self.call("POST", path, None, {**body, "description": description}, uuid4(), status)
+            self.call("POST", path, None, {**body, "contact": "example.invalid"}, uuid4(), 422)
+            key = uuid4()
+            result = self.call("POST", path, None, body, key, 202)
+            self.assertEqual(set(result), {"reference"})
+            self.assertEqual(result, self.call("POST", path, None, body, key, 202))
+            self.call("POST", path, None, {**body, "urgent": False}, key, 409)
+            self.call("GET", path + "/" + result["reference"], None, status=404)
+            with psycopg.connect(config["CORRECTION_DATABASE_URL"]) as intake:
+                with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                    intake.execute("SELECT description FROM evidence.corrections")
+            self.db.execute("""
+                UPDATE evidence.correction_limits
+                SET bucket=date_trunc('minute',clock_timestamp())+interval '1 minute', attempts=10 WHERE urgent
+                """)
+            self.call("POST", path, None, body, uuid4(), 429)
+            self.call("POST", path, None, {**body, "urgent": False}, uuid4(), 202)
+
+        queue = "/internal/corrections"
+        detail = queue + "/" + result["reference"]
+        self.call("GET", detail, "publisher", status=403)
+        self.call("GET", detail, None, status=401)
+        self.assertNotIn(result["reference"], {r["reference"] for r in self.call("GET", queue+"?urgent=false")})
+        self.assertIn(result["reference"], {r["reference"] for r in self.call("GET", queue+"?urgent=true")})
+        self.assertEqual(self.call("GET", detail)["description"], body["description"])
+        self.assertNotIn(body["description"], json.dumps(self.call("GET", record, None)))
+        moderate = {"action": "withhold", "reason": "safety", "expected_revision": public["revision"]}
+        self.call("POST", detail, "first", {**moderate, "expected_revision": 2}, uuid4(), 409)
+        key = uuid4()
+        receipt = self.call("POST", detail, "first", moderate, key)
+        self.assertEqual(receipt, self.call("GET", f"/internal/receipts/{key}", "first"))
+        self.assertIsNotNone(self.call("GET", detail)["acknowledged_at"])
+        self.call("GET", record, None, status=410)
+        current = self.current()
+        self.assertIn("correction_pending", current["publication_detail"]["blockers"])
+        self.assertIn("open_review_flag", current["blockers"])
+        flag = current["refs"]["flags"][0]["flag_id"]
+        self.call("POST", self.path+"/flags", body=self.input(current, kind="correction", resolve=flag), key=uuid4())
+        self.call("POST", detail, "first", {"action": "close", "reason": "correction", "disposition": "corrected"}, uuid4())
+        self.assertIsNone(self.call("GET", detail)["description"])
+        current = self.current()
+        self.decision(current)
+        current = self.current()
+        self.call("POST", "/internal/publications", "publisher", self.publish_body(current), uuid4(), 409)
+        self.decision(current, action="second_approve", status=409)
+        self.decision(current, action="second_approve", token="second")
+        self.call("POST", "/internal/publications", "publisher", self.publish_body(self.current()), uuid4())
+        updated = self.call("GET", record, None)
+        self.assertEqual(updated["history"][-1]["note"], "Record reviewed after a correction request")
+        self.assertNotIn(body["description"], json.dumps(updated))
+        self.assertFalse(self.db.execute("""
+            SELECT 1 FROM evidence.review_audit WHERE entity_id=%s AND after_ref::text LIKE %s
+            """, (result["reference"], "%" + body["description"] + "%")).fetchone())
+        self.db.execute("UPDATE evidence.review_principals SET expires_at=clock_timestamp() WHERE actor_id=%s",
+                        (self.roles["second"],))
+        with patch.dict(os.environ, config):
+            self.assertFalse(self.call("GET", path, None)["enabled"])
+            self.call("POST", path, None, body, uuid4(), 503)
+
     def test_replacement_after_reapproval_and_methodology_revision(self):
         result, _ = self.release()
         path = f"/v1/incidents/{result['public_id']}"
@@ -703,6 +786,10 @@ class ReviewAPITests(unittest.TestCase):
 
         backup_dir = os.environ.get("DEMO_BACKUP_DIR")
         if backup_dir:
+            fixture_reference = self.db.execute("""
+                INSERT INTO evidence.corrections(retry_key,public_id,description,urgent)
+                VALUES (%s,%s,'Synthetic private restore probe',true) RETURNING reference
+                """, (uuid4(), corrected["public_id"])).fetchone()["reference"]
             archive = Path(backup_dir) / "before-withdrawal.gpg"
             started = time.monotonic()
             subprocess.run(["backend/operations/backup.sh", str(archive),
@@ -743,6 +830,8 @@ class ReviewAPITests(unittest.TestCase):
                 self.assertEqual(recovered.execute("SELECT count(*) AS n FROM reader.current_records WHERE payload IS NOT NULL").fetchone()["n"], 0)
                 self.assertEqual(recovered.execute("SELECT count(*) AS n FROM evidence.source_registry WHERE state='active'").fetchone()["n"], 0)
                 self.assertEqual(recovered.execute("SELECT count(*) AS n FROM evidence.review_principals WHERE cardinality(roles)>0").fetchone()["n"], 0)
+                self.assertIsNone(recovered.execute("SELECT description FROM evidence.corrections WHERE reference=%s",
+                                                   (fixture_reference,)).fetchone()["description"])
                 self.assertTrue(recovered.execute("SELECT 1 FROM evidence.review_audit WHERE action='restore_quarantine'").fetchone())
                 self.assertEqual(recovered.execute("SELECT count(*) AS n FROM evidence.publication_outbox WHERE reconciled_at IS NULL AND action='withdraw'").fetchone()["n"], 2)
                 while reconcile(recovered):

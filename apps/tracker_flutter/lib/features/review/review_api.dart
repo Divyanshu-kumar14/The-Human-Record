@@ -15,7 +15,9 @@ String uuid() {
   final bytes = List.generate(16, (_) => random.nextInt(256));
   bytes[6] = (bytes[6] & 15) | 64;
   bytes[8] = (bytes[8] & 63) | 128;
-  final hex = bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+  final hex = bytes
+      .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+      .join();
   return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }
 
@@ -46,7 +48,8 @@ class ReviewDetail {
   String get previewHash => data['preview_hash'] as String;
   List<String> get blockers => List<String>.from(data['blockers'] as List);
   bool get requiresSecond => data['requires_second'] == true;
-  ReviewObject? get incident => refs['incident'] == null ? null : object(refs['incident']);
+  ReviewObject? get incident =>
+      refs['incident'] == null ? null : object(refs['incident']);
   List<ReviewObject> get evidence => records(refs['evidence']);
   List<ReviewObject> get members => records(refs['members']);
   List<ReviewObject> get suggestions => records(data['matches']);
@@ -64,14 +67,22 @@ class ReviewDetail {
 }
 
 class ReviewApi {
-  ReviewApi(this.origin, {http.Client? client, this.timeout = const Duration(seconds: 15)})
-    : _client = client ?? http.Client();
+  ReviewApi(
+    this.origin, {
+    http.Client? client,
+    this.timeout = const Duration(seconds: 15),
+  }) : _client = client ?? http.Client();
 
   final Uri origin;
   final http.Client _client;
   final Duration timeout;
 
-  Future<ReviewObject> _request(String method, String path, {ReviewObject? body, String? key}) async {
+  Future<ReviewObject> _request(
+    String method,
+    String path, {
+    ReviewObject? body,
+    String? key,
+  }) async {
     if (origin.scheme != 'https' || !path.startsWith('/')) {
       throw const ReviewFailure(503, 'secure_workspace_required');
     }
@@ -85,16 +96,27 @@ class ReviewApi {
     }
     if (key != null) request.headers['Idempotency-Key'] = key;
     try {
-      final response = await _client.send(request).then(http.Response.fromStream).timeout(timeout);
+      final response = await _client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(timeout);
       if (response.statusCode == 204) return {};
       ReviewObject result;
       try {
         result = object(jsonDecode(utf8.decode(response.bodyBytes)));
       } catch (_) {
-        throw ReviewFailure(response.statusCode >= 400 ? response.statusCode : 0, 'invalid_response');
+        throw ReviewFailure(
+          response.statusCode >= 400 ? response.statusCode : 0,
+          'invalid_response',
+        );
       }
       if (response.statusCode != 200) {
-        throw ReviewFailure(response.statusCode, result['detail'] is String ? result['detail'] as String : 'request_failed');
+        throw ReviewFailure(
+          response.statusCode,
+          result['detail'] is String
+              ? result['detail'] as String
+              : 'request_failed',
+        );
       }
       return result;
     } on ReviewFailure {
@@ -107,15 +129,22 @@ class ReviewApi {
   Future<ReviewObject> session() => _request('GET', '/internal/review-session');
   Future<ReviewObject> queue([ReviewObject? cursor]) => _request(
     'GET',
-    Uri(path: '/internal/reviews', queryParameters: cursor?.map((key, value) => MapEntry(key, value.toString()))).toString(),
+    Uri(
+      path: '/internal/reviews',
+      queryParameters: cursor?.map(
+        (key, value) => MapEntry(key, value.toString()),
+      ),
+    ).toString(),
   );
   Future<ReviewDetail> detail(String id) async =>
       ReviewDetail(await _request('GET', '/internal/reviews/$id'));
   Future<ReviewObject> write(String path, ReviewObject body, String key) =>
       _request('POST', '/internal$path', body: body, key: key);
-  Future<ReviewObject> receipt(String key) => _request('GET', '/internal/receipts/$key');
+  Future<ReviewObject> receipt(String key) =>
+      _request('GET', '/internal/receipts/$key');
   Future<void> logout() async {
     await _request('POST', '/review-auth/logout');
   }
+
   void close() => _client.close();
 }

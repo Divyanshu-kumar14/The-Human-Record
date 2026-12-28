@@ -88,3 +88,7 @@ Manual drafting works with screened text when the broker is unavailable or exter
 RSS captures store identifiers and hashes of the parsed item plus its channel language. They do not retain feed XML or unreviewed descriptions. Use queued `screen_version` IDs to compare the normalized text with the permitted source and then run `approve-text SOURCE_ID FILE VERSION_ID --language en --screened`. The file must normalize to the exact captured text. An optional `--citation` records an individually reviewed HTTPS reference, with registry permission, without fetching it. Items that fail screening remain withheld. Raw snapshots and restricted-class material are outside this intake path. No archive service is contacted.
 
 `pause-source SOURCE_ID --reason permission_revoked` stops new work and records a policy change for re-review. Use `citation-unavailable SOURCE_ID REFERENCE` to record a known broken citation and `purge-expired SOURCE_ID` to delete expired text while retaining provenance metadata. Schedule retention cleanup through the trusted operator environment. Use `replay JOB_ID` for a dead poll after resolving the cause. Replays remain subject to current registry permissions and rate limits. Extraction and re-review jobs are durable handoffs for later workers.
+
+## Incident and lineage review
+
+Use the [internal review operations](matching/README.md) to suggest incident matches, review evidence origins, attach or retract exact accounts, and record separate harm and attribution assessments.

@@ -85,18 +85,19 @@ class FakeReview {
     'requires_second': false,
     'lifecycle': 'unassigned',
     'publication': published ? 'published' : 'unpublished',
-    if (publisher) 'publication_detail': {
-      'state': published ? 'published' : 'unpublished',
-      'public_id': published ? 'r_1234567890123456' : null,
-      'revision': published ? 1 : null,
-      'hash': 'release-hash',
-      'blockers': [
-        if (!approved) 'current_approval_required',
-        if (publicationPaused) 'publication_paused',
-        if (published) 'already_published',
-      ],
-      'preview': {'description': 'Reviewed projection'},
-    },
+    if (publisher)
+      'publication_detail': {
+        'state': published ? 'published' : 'unpublished',
+        'public_id': published ? 'r_1234567890123456' : null,
+        'revision': published ? 1 : null,
+        'hash': 'release-hash',
+        'blockers': [
+          if (!approved) 'current_approval_required',
+          if (publicationPaused) 'publication_paused',
+          if (published) 'already_published',
+        ],
+        'preview': {'description': 'Reviewed projection'},
+      },
     'matches': [],
     'lineage': [],
     'accounts': [],
@@ -118,7 +119,10 @@ class FakeReview {
       expect(request.headers['x-review-workspace'], '1');
       if (revoked) return response({'detail': 'session_invalid'}, 401);
       if (request.url.path == '/internal/review-session') {
-        return response({'actor_id': 'reviewer', 'roles': ['reviewer', if (publisher) 'publisher']});
+        return response({
+          'actor_id': 'reviewer',
+          'roles': ['reviewer', if (publisher) 'publisher'],
+        });
       }
       if (request.url.path == '/internal/reviews') {
         return response({
@@ -345,32 +349,37 @@ void main() {
     },
   );
 
-  testWidgets('publisher confirms release and can withdraw during publication pause', (tester) async {
-    final fake = FakeReview()..publisher = true..approved = true;
-    await start(tester, fake);
-    final publish = find.widgetWithText(OutlinedButton, 'Publish');
-    await tester.scrollUntilVisible(publish, 400, scrollable: claimScroll());
-    await tester.tap(publish);
-    await tester.pumpAndSettle();
-    expect(find.text('Confirm publish projection'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, 'Confirm submission'));
-    await tester.pumpAndSettle();
-    expect(fake.published, isTrue);
-    expect(fake.writes, 1);
-    fake.publicationPaused = true;
-    await tester.pump(const Duration(seconds: 31));
-    await tester.pumpAndSettle();
-    final withdraw = find.widgetWithText(OutlinedButton, 'Withdraw');
-    await claimTop(tester);
-    await tester.scrollUntilVisible(withdraw, 400, scrollable: claimScroll());
-    expect(tester.widget<OutlinedButton>(publish).onPressed, isNull);
-    await tester.tap(withdraw);
-    await tester.pumpAndSettle();
-    expect(find.text('Confirm withdraw public record'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, 'Confirm submission'));
-    await tester.pumpAndSettle();
-    expect(fake.published, isFalse);
-    expect(fake.writes, 2);
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'publisher confirms release and can withdraw during publication pause',
+    (tester) async {
+      final fake = FakeReview()
+        ..publisher = true
+        ..approved = true;
+      await start(tester, fake);
+      final publish = find.widgetWithText(OutlinedButton, 'Publish');
+      await tester.scrollUntilVisible(publish, 400, scrollable: claimScroll());
+      await tester.tap(publish);
+      await tester.pumpAndSettle();
+      expect(find.text('Confirm publish projection'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Confirm submission'));
+      await tester.pumpAndSettle();
+      expect(fake.published, isTrue);
+      expect(fake.writes, 1);
+      fake.publicationPaused = true;
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+      final withdraw = find.widgetWithText(OutlinedButton, 'Withdraw');
+      await claimTop(tester);
+      await tester.scrollUntilVisible(withdraw, 400, scrollable: claimScroll());
+      expect(tester.widget<OutlinedButton>(publish).onPressed, isNull);
+      await tester.tap(withdraw);
+      await tester.pumpAndSettle();
+      expect(find.text('Confirm withdraw public record'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Confirm submission'));
+      await tester.pumpAndSettle();
+      expect(fake.published, isFalse);
+      expect(fake.writes, 2);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

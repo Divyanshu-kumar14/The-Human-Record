@@ -96,7 +96,7 @@ assert info["CFBundleIdentifier"] == "org.thehumanrecord.tracker", "App ID misma
 assert entitlements == {
     "com.apple.security.app-sandbox": True,
     "com.apple.security.network.client": True,
-}, "Unexpected release entitlements"
+}, f"Unexpected release entitlement keys: {sorted(entitlements)}"
 PY
 
 if [[ "$app_environment" == demo ]]; then

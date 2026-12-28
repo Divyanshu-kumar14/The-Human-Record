@@ -15,6 +15,8 @@ The release app uses App Sandbox and outbound networking. Approved citations ope
 
 Retain the notarization result, checksum and Dart dependency inventory with the signed DMG. Generate the SBOM from the packaged app and inventory, including native libraries.
 
+The release Mac needs the intermediate certificate that issued the Developer ID identity in its keychain search path. Install the matching Apple intermediate with default trust if the release host lacks it. [Apple’s certificate authority](https://www.apple.com/certificateauthority/)
+
 ## Installed candidate sign-off
 
 - On each admitted macOS release and architecture, verify clean installation, Gatekeeper with an offline stapled download, update over the preceding signed build, and removal and reinstall. Preserve the bundle ID across updates and record the exact checksums.

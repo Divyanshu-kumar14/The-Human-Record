@@ -21,7 +21,11 @@ The reader entry point is in `lib/features/reader`. The reviewer module boundary
 | `staging` | `https://staging-api.thehumanrecord.invalid` | Uses its approved staging origin |
 | `production` | `https://api.thehumanrecord.invalid` | Uses its approved production origin |
 
-For example, a local web build can select `--dart-define=APP_ENV=demo --dart-define=API_ORIGIN=http://127.0.0.1:8000`. Update the environment's approved origin in `lib/app/app_config.dart` when its actual service is assigned. This scaffold displays the selected environment and exposes its configuration to the future API client.
+For example, a local web build can select `--dart-define=APP_ENV=demo --dart-define=API_ORIGIN=http://127.0.0.1:8000`. Update the environment's approved origin in `lib/app/app_config.dart` when its actual service is assigned. The demo reader loads the fictional dataset from [the shared contract](../../contracts/README.md). Staging and production show an unavailable state until the public service is connected.
+
+## Reader demo
+
+Run `flutter run --dart-define=APP_ENV=demo`. Search the public index or filter by area, year, harm, support and contention. Open a record to review each estimate, its qualifiers, source versions and revisions. On web, use `/#/records/r_4q8k3m7p2c9t6d5x` for the disagreement example and `/#/records/r_2j5w7q9h3t6k8m4n` for withdrawal.
 
 ## Smoke builds
 

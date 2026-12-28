@@ -74,12 +74,27 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
-          cache-dependency-path: apps/tracker_flutter/android/**/*.gradle.kts
+          cache-dependency-path: |
+            apps/tracker_flutter/android/**/*.gradle.kts
+            apps/tracker_flutter/android/gradle/wrapper/gradle-wrapper.properties
       - if: matrix.target == 'linux'
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev
       - run: flutter pub get --enforce-lockfile
+      - name: Verify staging rejects the production API
+        if: matrix.target == 'web'
+        run: |
+          log="$RUNNER_TEMP/flutter-origin-check.log"
+          if flutter build web --release --no-pub --dart-define=APP_ENV=staging \
+            --dart-define=API_ORIGIN=https://api.thehumanrecord.invalid > "$log" 2>&1; then
+            echo 'Staging accepted the production API origin.' >&2
+            exit 1
+          fi
+          if ! grep -Fq 'API_ORIGIN is not approved for APP_ENV.' "$log"; then
+            tail -n 30 "$log" >&2
+            exit 1
+          fi
       - run: flutter build ${{ matrix.build }} --no-pub --dart-define=APP_ENV=demo
       - if: matrix.target == 'linux'
         run: tar -czf build/linux-smoke.tar.gz -C build/linux/x64/release bundle

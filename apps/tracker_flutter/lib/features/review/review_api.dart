@@ -142,7 +142,7 @@ class ReviewApi {
     'GET',
     Uri(
       path: '/internal/source-health',
-      queryParameters: {if (after != null) 'after': after},
+      queryParameters: {'after': ?after},
     ).toString(),
   );
   Future<ReviewObject> sourceFollowups([int? after]) => _request(
@@ -152,19 +152,20 @@ class ReviewApi {
       queryParameters: {if (after != null) 'after': '$after'},
     ).toString(),
   );
-  Future<ReviewObject> sourceClaims(int job, [ReviewObject? cursor]) => _request(
-    'GET',
-    Uri(
-      path: '/internal/source-followups/$job/claims',
-      queryParameters: {
-        if (cursor != null) ...{
-          'after_claim': '${cursor['claim_id']}',
-          'after_revision': '${cursor['claim_revision']}',
-          'after_version': '${cursor['version_id']}',
-        },
-      },
-    ).toString(),
-  );
+  Future<ReviewObject> sourceClaims(int job, [ReviewObject? cursor]) =>
+      _request(
+        'GET',
+        Uri(
+          path: '/internal/source-followups/$job/claims',
+          queryParameters: {
+            if (cursor != null) ...{
+              'after_claim': '${cursor['claim_id']}',
+              'after_revision': '${cursor['claim_revision']}',
+              'after_version': '${cursor['version_id']}',
+            },
+          },
+        ).toString(),
+      );
   Future<ReviewObject> write(String path, ReviewObject body, String key) =>
       _request('POST', '/internal$path', body: body, key: key);
   Future<ReviewObject> receipt(String key) =>

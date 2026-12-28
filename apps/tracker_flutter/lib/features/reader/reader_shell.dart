@@ -76,12 +76,15 @@ class _ReaderShellState extends State<ReaderShell> {
     final demo = widget.environment == 'demo';
     return LayoutBuilder(
       builder: (context, size) {
-        final width =
-            size.maxWidth / (MediaQuery.textScalerOf(context).scale(16) / 16);
+        final scaler = MediaQuery.textScalerOf(context);
+        final width = size.maxWidth / (scaler.scale(16) / 16);
         final rail = width >= 600 && size.maxHeight >= 420;
         final split = rail && width >= 1024;
         return Scaffold(
-          appBar: AppBar(title: const Text('The Human Record')),
+          appBar: AppBar(
+            toolbarHeight: scaler.scale(kToolbarHeight),
+            title: const Text('The Human Record', maxLines: 2),
+          ),
           bottomNavigationBar: rail
               ? null
               : SafeArea(

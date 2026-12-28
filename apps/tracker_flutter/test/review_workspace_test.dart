@@ -24,70 +24,148 @@ class FakeReview {
   int receipts = 0;
   String? key;
 
-  http.Response response(Object value, [int status = 200]) =>
-      http.Response(jsonEncode(value), status, headers: {'content-type': 'application/json'});
+  http.Response response(Object value, [int status = 200]) => http.Response(
+    jsonEncode(value),
+    status,
+    headers: {'content-type': 'application/json'},
+  );
 
   ReviewObject detail() => {
-    'claim': {'claim_id': claimId, 'revision': revision, 'harm_type': 'killed',
-      'population': 'civilian', 'scope': 'aggregate', 'value_kind': 'exact',
-      'lower_bound': '3', 'upper_bound': '3', 'qualifier': 'reported',
-      'event_date_precision': 'unknown', 'original_expression': '3'},
+    'claim': {
+      'claim_id': claimId,
+      'revision': revision,
+      'harm_type': 'killed',
+      'population': 'civilian',
+      'scope': 'aggregate',
+      'value_kind': 'exact',
+      'lower_bound': '3',
+      'upper_bound': '3',
+      'qualifier': 'reported',
+      'event_date_precision': 'unknown',
+      'original_expression': '3',
+    },
     'refs': {
       'incident': null,
-      'evidence': [{'claim_id': claimId, 'claim_revision': revision, 'span_id': spanId,
-        'version_id': versionId, 'source_id': 'Synthetic source', 'relationship': 'supports', 'eligible': !blocked}],
-      'members': [], 'flags': [], 'matches': [], 'attribution_links': [],
+      'evidence': [
+        {
+          'claim_id': claimId,
+          'claim_revision': revision,
+          'span_id': spanId,
+          'version_id': versionId,
+          'source_id': 'Synthetic source',
+          'relationship': 'supports',
+          'eligible': !blocked,
+        },
+      ],
+      'members': [],
+      'flags': [],
+      'matches': [],
+      'attribution_links': [],
     },
-    'preview': {'harm_type': 'killed', 'lower_bound': '3', 'support': 'single_origin',
-      'contention': 'no_conflict_identified', 'attribution': []},
-    'review': {'state': approved ? 'approved' : 'needs_review', 'latest_decision': approved ? 'decision-id' : null,
-      'primary': approved ? 'decision-id' : null, 'primary_actor': approved ? 'reviewer' : null, 'eligible': approved},
-    'input_hash': 'input-$revision', 'preview_hash': 'preview-$revision',
+    'preview': {
+      'harm_type': 'killed',
+      'lower_bound': '3',
+      'support': 'single_origin',
+      'contention': 'no_conflict_identified',
+      'attribution': [],
+    },
+    'review': {
+      'state': approved ? 'approved' : 'needs_review',
+      'latest_decision': approved ? 'decision-id' : null,
+      'primary': approved ? 'decision-id' : null,
+      'primary_actor': approved ? 'reviewer' : null,
+      'eligible': approved,
+    },
+    'input_hash': 'input-$revision',
+    'preview_hash': 'preview-$revision',
     'blockers': blocked ? ['evidence_unavailable'] : [],
-    'requires_second': false, 'lifecycle': 'unassigned', 'publication': 'unpublished',
-    'matches': [], 'lineage': [], 'accounts': [], 'assessments': [], 'attributions': [],
-    'excerpts': [{'claim_id': claimId, 'span_id': spanId, 'version_id': versionId, 'excerpt': 'Synthetic permitted excerpt'}],
+    'requires_second': false,
+    'lifecycle': 'unassigned',
+    'publication': 'unpublished',
+    'matches': [],
+    'lineage': [],
+    'accounts': [],
+    'assessments': [],
+    'attributions': [],
+    'excerpts': [
+      {
+        'claim_id': claimId,
+        'span_id': spanId,
+        'version_id': versionId,
+        'excerpt': 'Synthetic permitted excerpt',
+      },
+    ],
   };
 
-  ReviewApi api() => ReviewApi(Uri.parse('https://record.example'), client: MockClient((request) async {
-    expect(request.headers['x-review-workspace'], '1');
-    if (revoked) return response({'detail': 'session_invalid'}, 401);
-    if (request.url.path == '/internal/review-session') return response({'actor_id': 'reviewer'});
-    if (request.url.path == '/internal/reviews') return response({'items': [
-      {'claim_id': claimId, 'revision': revision, 'reason': 'new_claim', 'harm_type': 'killed',
-        'review': approved ? 'approved' : 'needs_review', 'blockers': blocked ? ['evidence_unavailable'] : []},
-    ], 'next': null});
-    if (request.url.path == '/internal/reviews/$claimId') return response(detail());
-    if (request.url.path.startsWith('/internal/receipts/')) {
-      receipts++;
-      expect(request.url.path, '/internal/receipts/$key');
-      return response({'decision_id': 'decision-id'});
-    }
-    if (request.method == 'POST') {
-      writes++;
-      key = request.headers['idempotency-key'];
-      final body = object(jsonDecode(request.body));
-      expect(body['revision'], revision);
-      expect(body['input_hash'], 'input-$revision');
-      expect(body['preview_hash'], 'preview-$revision');
-      if (conflict) {
-        revision++;
-        return response({'detail': 'review_inputs_changed'}, 409);
+  ReviewApi api() => ReviewApi(
+    Uri.parse('https://record.example'),
+    client: MockClient((request) async {
+      expect(request.headers['x-review-workspace'], '1');
+      if (revoked) return response({'detail': 'session_invalid'}, 401);
+      if (request.url.path == '/internal/review-session') {
+        return response({'actor_id': 'reviewer'});
       }
-      approved = true;
-      if (interrupted) throw http.ClientException('interrupted');
-      return response({'decision_id': 'decision-id'});
-    }
-    return response({'detail': 'not_found'}, 404);
-  }));
+      if (request.url.path == '/internal/reviews') {
+        return response({
+          'items': [
+            {
+              'claim_id': claimId,
+              'revision': revision,
+              'reason': 'new_claim',
+              'harm_type': 'killed',
+              'review': approved ? 'approved' : 'needs_review',
+              'blockers': blocked ? ['evidence_unavailable'] : [],
+            },
+          ],
+          'next': null,
+        });
+      }
+      if (request.url.path == '/internal/reviews/$claimId') {
+        return response(detail());
+      }
+      if (request.url.path.startsWith('/internal/receipts/')) {
+        receipts++;
+        expect(request.url.path, '/internal/receipts/$key');
+        return response({'decision_id': 'decision-id'});
+      }
+      if (request.method == 'POST') {
+        writes++;
+        key = request.headers['idempotency-key'];
+        final body = object(jsonDecode(request.body));
+        expect(body['revision'], revision);
+        expect(body['input_hash'], 'input-$revision');
+        expect(body['preview_hash'], 'preview-$revision');
+        if (conflict) {
+          revision++;
+          return response({'detail': 'review_inputs_changed'}, 409);
+        }
+        approved = true;
+        if (interrupted) throw http.ClientException('interrupted');
+        return response({'decision_id': 'decision-id'});
+      }
+      return response({'detail': 'not_found'}, 404);
+    }),
+  );
 }
 
-Future<void> start(WidgetTester tester, FakeReview fake, {Size size = const Size(1600, 1000)}) async {
+Future<void> start(
+  WidgetTester tester,
+  FakeReview fake, {
+  Size size = const Size(1600, 1000),
+}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(MaterialApp(home: ReviewWorkspace(api: fake.api(), exit: () {}, registerLeave: (_) {})));
+  await tester.pumpWidget(
+    MaterialApp(
+      home: ReviewWorkspace(
+        api: fake.api(),
+        exit: () {},
+        registerLeave: (_) {},
+      ),
+    ),
+  );
   await tester.pumpAndSettle();
   await tester.tap(find.text('killed · new claim'));
   await tester.pumpAndSettle();
@@ -95,30 +173,52 @@ Future<void> start(WidgetTester tester, FakeReview fake, {Size size = const Size
 
 void main() {
   test('draft count and date validation preserves unknowns', () {
-    expect(parseChanges({'lower_bound': '0', 'qualifier': '', 'event_start': '2025-02-28'}),
-        {'lower_bound': 0, 'qualifier': null, 'event_start': '2025-02-28'});
-    expect(() => parseChanges({'event_start': '2025-02-30'}), throwsFormatException);
-    expect(() => parseChanges({'lower_bound': '9007199254740992'}), throwsFormatException);
+    expect(
+      parseChanges({
+        'lower_bound': '0',
+        'qualifier': '',
+        'event_start': '2025-02-28',
+      }),
+      {'lower_bound': 0, 'qualifier': null, 'event_start': '2025-02-28'},
+    );
+    expect(
+      () => parseChanges({'event_start': '2025-02-30'}),
+      throwsFormatException,
+    );
+    expect(
+      () => parseChanges({'lower_bound': '9007199254740992'}),
+      throwsFormatException,
+    );
   });
 
-  testWidgets('wide workspace shows exact preview, evidence version and blocker', (tester) async {
-    final fake = FakeReview()..blocked = true;
-    await start(tester, fake);
-    expect(find.text('Exact public preview candidate'), findsOneWidget);
-    expect(find.text('Blocking issues'), findsOneWidget);
-    expect(find.textContaining(versionId), findsOneWidget);
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Approve')).onPressed, isNull);
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    expect(FocusManager.instance.primaryFocus, isNotNull);
-    tester.view.physicalSize = const Size(850, 900);
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Evidence and lineage'));
-    await tester.pumpAndSettle();
-    expect(find.text('Synthetic permitted excerpt'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'wide workspace shows exact preview, evidence version and blocker',
+    (tester) async {
+      final fake = FakeReview()..blocked = true;
+      await start(tester, fake);
+      expect(find.text('Exact public preview candidate'), findsOneWidget);
+      expect(find.text('Blocking issues'), findsOneWidget);
+      expect(find.textContaining(versionId), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Approve'))
+            .onPressed,
+        isNull,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      expect(FocusManager.instance.primaryFocus, isNotNull);
+      tester.view.physicalSize = const Size(850, 900);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Evidence and lineage'));
+      await tester.pumpAndSettle();
+      expect(find.text('Synthetic permitted excerpt'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
-  testWidgets('interrupted approval checks receipt once and never resends', (tester) async {
+  testWidgets('interrupted approval checks receipt once and never resends', (
+    tester,
+  ) async {
     final fake = FakeReview()..interrupted = true;
     await start(tester, fake);
     await tester.ensureVisible(find.widgetWithText(FilledButton, 'Approve'));
@@ -133,22 +233,25 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('stale decision loads new revision and expired session clears evidence', (tester) async {
-    final fake = FakeReview()..conflict = true;
-    await start(tester, fake);
-    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Approve'));
-    await tester.tap(find.widgetWithText(FilledButton, 'Approve'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Confirm submission'));
-    await tester.pumpAndSettle();
-    expect(find.text('Claim revision 2'), findsOneWidget);
-    expect(find.text('Review latest inputs'), findsOneWidget);
-    fake.revoked = true;
-    await tester.pump(const Duration(seconds: 31));
-    await tester.pumpAndSettle();
-    expect(find.text('Sign in'), findsOneWidget);
-    expect(find.textContaining(versionId), findsNothing);
-    expect(find.text('Claim revision 2'), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'stale decision loads new revision and expired session clears evidence',
+    (tester) async {
+      final fake = FakeReview()..conflict = true;
+      await start(tester, fake);
+      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Approve'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Approve'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Confirm submission'));
+      await tester.pumpAndSettle();
+      expect(find.text('Claim revision 2'), findsOneWidget);
+      expect(find.text('Review latest inputs'), findsOneWidget);
+      fake.revoked = true;
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.textContaining(versionId), findsNothing);
+      expect(find.text('Claim revision 2'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

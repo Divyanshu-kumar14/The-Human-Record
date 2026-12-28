@@ -3,7 +3,10 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 
 class ReviewBrowser {
-  ReviewBrowser({required bool Function() dirty, required void Function(bool) online}) {
+  ReviewBrowser({
+    required bool Function() dirty,
+    required void Function(bool) online,
+  }) {
     _leave = ((web.Event event) {
       if (dirty()) {
         event.preventDefault();

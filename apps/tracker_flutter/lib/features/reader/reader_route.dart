@@ -73,7 +73,8 @@ final class ReaderRouter extends RouterDelegate<ReaderLocation>
 
   @override
   Future<void> setNewRoutePath(ReaderLocation configuration) async {
-    if (_location.page == ReaderPage.review && configuration.page != ReaderPage.review &&
+    if (_location.page == ReaderPage.review &&
+        configuration.page != ReaderPage.review &&
         !(await _leaveReview?.call() ?? true)) {
       notifyListeners();
       return;
@@ -91,7 +92,10 @@ final class ReaderRouter extends RouterDelegate<ReaderLocation>
   Future<bool> popRoute() async {
     if (await navigatorKey.currentState?.maybePop() ?? false) return true;
     if (_location.page == ReaderPage.records) return false;
-    if (_location.page == ReaderPage.review && !(await _leaveReview?.call() ?? true)) return true;
+    if (_location.page == ReaderPage.review &&
+        !(await _leaveReview?.call() ?? true)) {
+      return true;
+    }
     _open(const ReaderLocation(ReaderPage.records));
     return true;
   }
@@ -104,21 +108,25 @@ final class ReaderRouter extends RouterDelegate<ReaderLocation>
         MaterialPage<void>(
           key: const ValueKey('review-workspace'),
           child: ReviewEntry(
-            exit: () => Router.navigate(context, () => _open(const ReaderLocation(ReaderPage.records))),
+            exit: () => Router.navigate(
+              context,
+              () => _open(const ReaderLocation(ReaderPage.records)),
+            ),
             registerLeave: (guard) => _leaveReview = guard,
           ),
         )
-      else MaterialPage<void>(
-        key: const ValueKey('public-reader'),
-        child: ReaderShell(
-          environment: environment,
-          location: _location,
-          load: load,
-          open: (location) {
-            Router.navigate(context, () => _open(location));
-          },
+      else
+        MaterialPage<void>(
+          key: const ValueKey('public-reader'),
+          child: ReaderShell(
+            environment: environment,
+            location: _location,
+            load: load,
+            open: (location) {
+              Router.navigate(context, () => _open(location));
+            },
+          ),
         ),
-      ),
     ],
     onDidRemovePage: (_) {},
   );

@@ -405,7 +405,7 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
           'Reviewed source accounts. See methodology for coverage and limitations.',
         ),
         TextField(
-          key: const ValueKey('reader-search'),
+          key: const PageStorageKey('reader-search'),
           controller: _search,
           decoration: const InputDecoration(
             labelText: 'Search records',
@@ -425,6 +425,7 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
                 spacing: 8,
                 children: [
                   TextField(
+                    key: const PageStorageKey('reader-area'),
                     controller: _area,
                     maxLength: 80,
                     decoration: const InputDecoration(
@@ -434,6 +435,7 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
                     onChanged: (_) => _filter(() {}, debounce: true),
                   ),
                   TextField(
+                    key: const PageStorageKey('reader-year'),
                     controller: _year,
                     maxLength: 4,
                     keyboardType: TextInputType.number,

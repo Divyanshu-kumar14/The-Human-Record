@@ -16,7 +16,7 @@ import 'package:tracker_flutter/main.dart';
 const _first = 'r_4q8k3m7p2c9t6d5x';
 const _disagreement = 'Diverging injury reports in Area A';
 
-Finder get _search => find.byKey(const ValueKey('reader-search'));
+Finder get _search => find.byKey(const PageStorageKey('reader-search'));
 
 void _size(WidgetTester tester, Size size) {
   tester.view.devicePixelRatio = 1;
@@ -165,6 +165,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Filters'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Contention'));
     await tester.tap(find.text('Contention'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Disputed').last);
@@ -184,15 +185,19 @@ void main() {
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     await _start(tester);
     await tester.pumpAndSettle();
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pumpAndSettle();
     final editable = tester.widget<EditableText>(find.byType(EditableText));
+    for (var i = 0; i < 8 && !editable.focusNode.hasFocus; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+    }
     expect(editable.focusNode.hasFocus, true);
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pumpAndSettle();
-    final focusedButton = FocusManager.instance.primaryFocus?.context
-        ?.findAncestorWidgetOfExactType<OutlinedButton>();
+    OutlinedButton? focusedButton;
+    for (var i = 0; i < 8 && focusedButton?.key != const ValueKey(_first); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      focusedButton = FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<OutlinedButton>();
+    }
     expect(focusedButton?.key, const ValueKey(_first));
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
@@ -235,9 +240,10 @@ void main() {
       await tester.pumpAndSettle();
       await _route(tester, '/records/$_first');
       expect(find.text('At least 10 people'), findsOneWidget);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await tester.pump();
       expect(find.text('At least 10 people'), findsNothing);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       offline = true;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();

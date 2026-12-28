@@ -139,7 +139,7 @@ class Policy(Action):
 
 class Access(Action):
     subject: Annotated[str, Field(min_length=1, max_length=255)]
-    roles: list[Literal["worker", "reviewer", "publisher", "administrator"]] = Field(max_length=4)
+    roles: list[Literal["worker", "reviewer", "publisher", "administrator", "moderator"]] = Field(max_length=5)
     expires_at: datetime
     expected_grant: UUID | None
 
@@ -168,7 +168,7 @@ def execute(authorization, role, operation, *, entity=None, body=None, key=None,
             role = next(r for r in role.split("|") if r in actor["roles"])
             if body is None:
                 result = work(db, actor)
-                if operation == "detail_read":
+                if operation in ("detail_read", "correction_read"):
                     store.audit(db, actor["actor_id"], role, operation, "evidence_access", audit_entity)
                 return result
             request_hash = store.digest({"operation": operation, "entity": entity, "body": body.model_dump(mode="json")})
@@ -188,7 +188,8 @@ def execute(authorization, role, operation, *, entity=None, body=None, key=None,
             # Only reference fields and controlled reason codes enter the audit log.
             after = {k: v for k, v in result.items() if k in (
                 "decision_id", "claim_id", "revision", "incident_id", "lineage_id", "assessment_id",
-                "attribution_id", "flag_id", "generation", "grant_version", "actor_id", "incidents", "version", "public_id", "state", "paused")}
+                "attribution_id", "flag_id", "generation", "grant_version", "actor_id", "incidents",
+                "version", "public_id", "state", "paused", "disposition")}
             store.audit(db, actor["actor_id"], role, operation + ("_" + body.action if hasattr(body, "action") else ""),
                         body.reason, audit_entity, before, after)
             return result
@@ -339,7 +340,7 @@ def receipt(key: UUID, authorization: Authorization = None):
         if not row:
             raise HTTPException(404, "receipt_not_found")
         return row["result"]
-    return execute(authorization, "reviewer|publisher|administrator", "receipt_read", work=read)
+    return execute(authorization, "reviewer|publisher|administrator|moderator", "receipt_read", work=read)
 
 
 @router.post("/reviews/{claim_id}/decision")
@@ -487,6 +488,79 @@ def access(body: Access, key: Key, authorization: Authorization = None):
 
 
 PublicID = Annotated[str, Field(pattern=r"^r_[a-z0-9]{16}$")]
+
+
+class CorrectionDecision(Action):
+    action: Literal["acknowledge", "withhold", "close"]
+    expected_revision: Revision | None = None
+    disposition: Literal["duplicate", "no_change", "corrected", "withdrawn"] | None = None
+
+
+@router.get("/corrections")
+def correction_queue(urgent: bool, authorization: Authorization = None):
+    def read(db, actor):
+        return db.execute("""
+            SELECT reference, public_id, received_at, acknowledged_at, withheld_revision
+            FROM evidence.corrections WHERE urgent=%s AND closed_at IS NULL
+            ORDER BY acknowledged_at IS NOT NULL, received_at, reference LIMIT 50
+            """, (urgent,)).fetchall()
+    return execute(authorization, "moderator", "correction_queue", work=read)
+
+
+@router.get("/corrections/{reference}")
+def correction_detail(reference: UUID, authorization: Authorization = None):
+    def read(db, actor):
+        row = db.execute("""
+            SELECT reference, public_id, urgent, received_at, acknowledged_at, withheld_revision, closed_at, disposition,
+                CASE WHEN received_at > clock_timestamp()-interval '7 days' THEN description END AS description
+            FROM evidence.corrections WHERE reference=%s
+            """, (reference,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "correction_not_found")
+        return row
+    return execute(authorization, "moderator", "correction_read", entity=reference, work=read)
+
+
+@router.post("/corrections/{reference}")
+def moderate_correction(reference: UUID, body: CorrectionDecision, key: Key, authorization: Authorization = None):
+    def write(db, actor):
+        if (body.expected_revision is not None) != (body.action == "withhold") or (
+            body.disposition is not None
+        ) != (body.action == "close"):
+            raise ValueError("invalid_correction_decision")
+        row = db.execute("""
+            SELECT public_id, withheld_revision, closed_at FROM evidence.corrections WHERE reference=%s FOR UPDATE
+            """, (reference,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "correction_not_found")
+        if row["closed_at"] or (body.action == "withhold" and row["withheld_revision"] is not None):
+            raise HTTPException(409, "correction_state_changed")
+        if body.action == "withhold":
+            result = publication.withdraw(db, row["public_id"], body.expected_revision)
+            db.execute("""
+                UPDATE reader.records SET correction_review_required=true, review_after=clock_timestamp()
+                WHERE public_id=%s
+                """, (row["public_id"],))
+            db.execute("""
+                INSERT INTO evidence.review_flags (claim_id,claim_revision,kind)
+                SELECT c.claim_id,c.revision,'correction'
+                FROM evidence.publication_dependencies d JOIN evidence.latest_claim_revisions c
+                ON d.reference=c.claim_id::text AND d.kind='claim' WHERE d.public_id=%s
+                """, (row["public_id"],))
+            db.execute("UPDATE evidence.corrections SET withheld_revision=%s WHERE reference=%s",
+                       (result["revision"], reference))
+        elif body.action == "close":
+            db.execute("""
+                UPDATE evidence.corrections SET closed_at=clock_timestamp(), disposition=%s, description=NULL
+                WHERE reference=%s
+                """, (body.disposition, reference))
+        db.execute("""
+            UPDATE evidence.corrections SET acknowledged_at=COALESCE(acknowledged_at,clock_timestamp())
+            WHERE reference=%s
+            """, (reference,))
+        return {"reference": reference, "public_id": row["public_id"], "state": body.action,
+                "disposition": body.disposition}
+    return execute(authorization, "moderator", "correction", entity=reference, body=body, key=key, work=write)
 
 
 class Publish(Versioned):

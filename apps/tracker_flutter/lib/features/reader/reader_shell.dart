@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:reader_contract/reader_models.dart';
 
 import '../review/review_entry.dart';
+import 'reader_api.dart';
 import 'reader_content.dart';
+import 'reader_corrections.dart';
 import 'reader_data.dart';
 import 'reader_route.dart';
 
@@ -281,18 +283,10 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
       ),
     );
     if (page == ReaderPage.corrections) {
-      return const ReaderScrollPage(
-        storageKey: 'corrections',
-        title: 'Requesting a correction',
-        children: [
-          Text(
-            'When private correction intake is available, include the public record '
-            'reference, the source and the change you are requesting. Omit '
-            'personal details and identifying material.',
-          ),
-          SizedBox(height: 12),
-          Text('Correction intake is currently unavailable.'),
-        ],
+      final source = widget.source;
+      return ReaderCorrections(
+        api: source is ReaderApi ? source : null,
+        publicId: widget.location.publicId,
       );
     }
     if (page == ReaderPage.missing) {
@@ -357,7 +351,8 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
         return IncidentContent(
           detail: detail,
           back: back,
-          openCorrections: () => _open(ReaderPage.corrections),
+          openCorrections: () =>
+              _open(ReaderPage.corrections, detail.summary.id),
         );
       }
       final error = snapshot.error;

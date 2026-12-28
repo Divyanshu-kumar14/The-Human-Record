@@ -16,6 +16,66 @@ final class ReaderApi implements ReaderSource {
   final http.Client _client;
   final Duration timeout;
 
+  Future<bool> correctionIntake() =>
+      _get('/v1/corrections', (json) => json['enabled'] == true);
+
+  Future<String> submitCorrection({
+    required String publicId,
+    required String description,
+    required bool urgent,
+    required String key,
+  }) async {
+    final request = http.Request('POST', origin.resolve('/v1/corrections'))
+      ..followRedirects = false
+      ..headers['Content-Type'] = 'application/json'
+      ..headers['Idempotency-Key'] = key
+      ..body = jsonEncode({
+        'public_id': publicId,
+        'description': description,
+        'urgent': urgent,
+      });
+    try {
+      final response = await _client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(timeout);
+      switch (response.statusCode) {
+        case 202:
+          final json = jsonDecode(utf8.decode(response.bodyBytes)) as Map;
+          final reference = json['reference'];
+          if (reference is String &&
+              RegExp(r'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
+                  .hasMatch(reference)) {
+            return reference;
+          }
+        case 413:
+        case 422:
+          throw const ReaderFailure(
+            'Check the record reference and description.',
+          );
+        case 409:
+          throw const ReaderFailure(
+            'This retry could not be confirmed. Contact the pilot team privately.',
+          );
+        case 429:
+          throw const ReaderFailure(
+            'Too many requests. Try again in a minute.',
+          );
+        case 503:
+          throw const ReaderFailure(
+            'Correction intake is currently unavailable.',
+          );
+      }
+    } on ReaderFailure {
+      rethrow;
+    } catch (_) {
+      // Leave the request key available for retry when confirmation is ambiguous.
+    }
+    throw const ReaderFailure(
+      'Submission could not be confirmed. Check your connection and retry.',
+    );
+  }
+
   Future<T> _get<T>(
     String path,
     T Function(Map<String, Object?>) decode, {

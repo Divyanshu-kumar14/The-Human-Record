@@ -12,6 +12,13 @@ SELECT public_id, revision, 'withdraw' FROM revoked;
 UPDATE reader.records SET review_after = clock_timestamp();
 DELETE FROM reader.methodology;
 UPDATE evidence.review_principals SET roles = '{}', expires_at = clock_timestamp();
+DO $$
+BEGIN
+    IF to_regclass('evidence.corrections') IS NOT NULL THEN
+        UPDATE evidence.corrections SET description = NULL;
+    END IF;
+END;
+$$;
 UPDATE evidence.source_registry SET state = 'paused', pause_reason = 'restore_quarantine'
 WHERE state = 'active';
 UPDATE evidence.jobs SET state = 'dead', lease_token = NULL, lease_until = NULL,

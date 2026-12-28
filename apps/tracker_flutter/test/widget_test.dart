@@ -121,6 +121,64 @@ void main() {
     );
   });
 
+  testWidgets(
+    'staffed correction retries use the same key and show a private reference',
+    (tester) async {
+      const reference = 'b8b4d8f0-0b61-43e5-a7d1-c29071431e3e';
+      final keys = <String?>[];
+      final api = ReaderApi(
+        Uri.parse('https://demo.example.org'),
+        client: MockClient((request) async {
+          if (request.url.path != '/v1/corrections') {
+            return http.Response('{}', 503);
+          }
+          if (request.method == 'GET') {
+            return http.Response('{"enabled":true}', 200);
+          }
+          keys.add(request.headers['idempotency-key']);
+          expect(jsonDecode(request.body), {
+            'public_id': _first,
+            'description': 'Synthetic privacy concern',
+            'urgent': true,
+          });
+          expect(request.headers.containsKey('authorization'), isFalse);
+          expect(request.followRedirects, isFalse);
+          return keys.length == 1
+              ? http.Response('{}', 429)
+              : http.Response('{"reference":"$reference"}', 202);
+        }),
+      );
+      addTearDown(api.close);
+      _size(tester, const Size(800, 1000));
+      await tester.pumpWidget(
+        TrackerApp(
+          config: const AppConfig(environment: 'demo'),
+          source: api,
+        ),
+      );
+      await _route(tester, '/corrections');
+      await tester.enterText(find.byType(TextField).at(0), _first);
+      await tester.enterText(
+        find.byType(TextField).at(1),
+        'Synthetic privacy concern',
+      );
+      await tester.tap(find.text('Urgent privacy or safety concern'));
+      await tester.tap(find.text('Submit privately'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Too many requests. Try again in a minute.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Submit privately'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(reference), findsOneWidget);
+      expect(find.text('Synthetic privacy concern'), findsNothing);
+      expect(keys, hasLength(2));
+      expect(keys.first, isNotNull);
+      expect(keys.last, keys.first);
+    },
+  );
+
   testWidgets('loading, unavailable service, retry and empty differ', (
     tester,
   ) async {

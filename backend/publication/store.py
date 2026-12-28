@@ -39,7 +39,10 @@ def inspect(db, current):
     kind, subject = ("incident", incident["incident_id"]) if incident else ("claim", claim["claim_id"])
     control = db.execute("SELECT paused,generation FROM evidence.publication_control").fetchone()
     existing = db.execute("""
-        SELECT r.public_id,r.revision,r.review_after, r.withdrawn OR r.valid_until<=clock_timestamp() AS withdrawn
+        SELECT r.public_id,r.revision,r.review_after,r.correction_review_required,
+            r.withdrawn OR r.valid_until<=clock_timestamp() AS withdrawn,
+            EXISTS (SELECT 1 FROM evidence.corrections c WHERE c.public_id=r.public_id
+                    AND c.withheld_revision IS NOT NULL AND c.closed_at IS NULL) AS correction_open
         FROM evidence.publication_subjects s JOIN reader.records r USING(public_id)
         WHERE s.subject_kind=%s AND s.subject_id=%s
         """, (kind, subject)).fetchone()
@@ -60,12 +63,16 @@ def inspect(db, current):
         blockers.append("publication_paused")
     if result["state"] == "published":
         blockers.append("already_published")
+    if existing and existing["correction_open"]:
+        blockers.append("correction_pending")
     for c, approval in zip(candidates, approvals):
         blockers.extend(c["blockers"])
         if c["publication_blocker"]:
             blockers.append(c["publication_blocker"])
         if not approval["eligible"]:
             blockers.append("current_approval_required")
+        if existing and existing["correction_review_required"] and not approval["secondary"]:
+            blockers.append("correction_second_review_required")
     version = current["refs"]["policy"]["version"]
     if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,40}", version):
         blockers.append("public_policy_version_invalid")
@@ -124,12 +131,14 @@ def inspect(db, current):
         "accounts": accounts, "attributions": list(attributions.values()), "citations": list(citations.values()),
     }
     result["preview"] = preview
+    corrected = bool(existing and existing["correction_review_required"])
     result["hash"] = store.digest({
         "preview": preview, "revision": result["revision"], "public_id": result["public_id"],
+        "corrected": corrected,
         "inputs": [(c["input_hash"], c["preview_hash"], a["latest_decision"]) for c, a in zip(candidates, approvals)],
     })
     result["blockers"] = sorted(set(result["blockers"]))
-    return result, (kind, subject, dependencies, min(expiries) if expiries else None)
+    return result, (kind, subject, dependencies, min(expiries) if expiries else None, corrected)
 
 
 def publish(db, body, actor):
@@ -142,7 +151,7 @@ def publish(db, body, actor):
         raise ReviewConflict("publication_blocked")
     if result["hash"] != body.publication_hash or result["revision"] != body.expected_revision:
         raise ReviewConflict("publication_inputs_changed")
-    kind, subject, dependencies, expires = binding
+    kind, subject, dependencies, expires, corrected = binding
     now = db.execute("SELECT clock_timestamp() AS now").fetchone()["now"]
     if expires is None or expires <= now or actor["expires_at"] <= now:
         raise ReviewConflict("publication_expired")
@@ -152,10 +161,13 @@ def publish(db, body, actor):
         SELECT payload->'history' AS history FROM reader.snapshots WHERE public_id=%s AND revision=%s
         """, (public_id, revision-1)).fetchone()
     preview = result["preview"]
+    note = "Reviewed publication" if revision == 1 else (
+        "Record reviewed after a correction request" if corrected
+        else "Reviewed updated revision")
     payload = {**preview, "summary": {**preview["summary"], "id": public_id}, "revision": revision,
                "history": [*(history["history"][-19:] if history else []),
                            {"revision": revision, "published_on": now.date().isoformat(),
-                            "note": "Reviewed publication" if revision == 1 else "Reviewed updated revision"}]}
+                            "note": note}]}
     verify(SCHEMAS["IncidentDetail"], payload, "publication")
     verify_period(payload["summary"]["event_period"])
     for account in payload["accounts"]:
@@ -163,7 +175,8 @@ def publish(db, body, actor):
         verify_quantity(account["reported"])
     db.execute("""
         INSERT INTO reader.records(public_id,revision,valid_until) VALUES (%s,%s,%s)
-        ON CONFLICT (public_id) DO UPDATE SET revision=excluded.revision,valid_until=excluded.valid_until,withdrawn=false,review_after=NULL
+        ON CONFLICT (public_id) DO UPDATE SET revision=excluded.revision,valid_until=excluded.valid_until,
+            withdrawn=false,review_after=NULL,correction_review_required=false
         """, (public_id, revision, expires))
     if not result["public_id"]:
         db.execute("INSERT INTO evidence.publication_subjects VALUES (%s,%s,%s)", (kind, subject, public_id))

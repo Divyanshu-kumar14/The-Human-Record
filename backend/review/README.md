@@ -16,7 +16,22 @@ Configure a managed OAuth 2.0 provider that supports access-token introspection 
 | `REVIEW_AUDIENCE` | Exact reviewer API audience |
 | `REVIEW_CLIENT_ID` | Designated reviewer application OAuth client |
 
-The introspection response must include `active`, `iss`, `aud`, `client_id`, `sub`, `exp`, scope containing `review:workspace`, and `amr` containing `mfa`. The provider must report revoked sessions as inactive immediately and attest actual MFA. Every request introspects the bearer access token over TLS. A missing configuration, provider failure or incomplete assertion denies access. Provider-specific sign-in and secure session storage are client integration work for T10 and T16. The API accepts bearer credentials in the Authorization header, so cookie-based browser sessions require a secure server-side integration that forwards the current access token.
+The introspection response must include `active`, `iss`, `aud`, `client_id`, `sub`, `exp`, scope containing `review:workspace`, and `amr` containing `mfa`. The provider must report revoked sessions as inactive immediately and attest actual MFA. Every request introspects the bearer access token over TLS. A missing configuration, provider failure or incomplete assertion denies access. T10 provides browser sign-in using server-managed sessions. Direct API clients can continue to use the Authorization header. Native secure session storage is planned for T16.
+
+## Desktop browser deployment
+
+Serve the Flutter web build over HTTPS at a single origin. Route `/internal/*` and `/review-auth/*` to the reviewer API and serve the reader and reviewer hash routes from the Flutter build. Configure the managed provider for Authorization Code with PKCE and the exact redirect URI `<origin>/review-auth/callback`.
+
+| Variable | Purpose |
+| --- | --- |
+| `REVIEW_WEB_ORIGIN` | HTTPS web origin, without path or trailing slash |
+| `REVIEW_AUTHORIZE_URL` | HTTPS provider authorization endpoint |
+| `REVIEW_TOKEN_URL` | HTTPS provider token endpoint |
+| `REVIEW_TOKEN_AUTHORIZATION` | Confidential client authorization header from the secret manager |
+
+The initial login state and verifier are stored server-side and tied to a short-lived HttpOnly login cookie. The callback exchanges the authorization code, verifies the token through introspection and issues an opaque Secure, HttpOnly, SameSite session cookie. Workspace requests require the same-origin workspace header and mutations require the exact configured Origin. Session tokens stay server-side and all requests revalidate reviewer access. The bounded session registry is process-local, so deploy a single reviewer API process for T10. Restarting it requires a new sign-in.
+
+Disable callback query logging at the reverse proxy and API (for example, Uvicorn `--no-access-log`) to keep authorization codes out of logs. Disable caching for review routes and use a restrictive content security policy appropriate for the Flutter build. Test with the managed identity provider before provisioning real reviewers.
 
 Bootstrap the first administrator using the schema owner and the provider's verified immutable subject. Set a bounded expiry and record the bootstrap in the operator's access register. Administrators can then provision or revoke scoped roles using `POST /internal/review-access` with the expected grant version. A change rotates the grant version and invalidates approvals by that actor. Set the active editorial policy via `POST /internal/review-policy` using an approved, effective policy version. This rotates the policy generation and forces re-review. Reviewers cannot administer access or policy. Publisher authority is reserved for T11. Worker authorization remains limited to worker database grants.
 

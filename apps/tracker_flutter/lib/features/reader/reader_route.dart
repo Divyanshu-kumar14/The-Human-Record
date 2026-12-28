@@ -1,9 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../review/review_entry.dart';
 import 'reader_data.dart';
 import 'reader_shell.dart';
 
-enum ReaderPage { records, detail, methodology, corrections, missing }
+enum ReaderPage { records, detail, methodology, corrections, review, missing }
 
 final class ReaderLocation {
   const ReaderLocation(this.page, [this.publicId]);
@@ -19,6 +20,7 @@ final class ReaderLocation {
       '' || '/' || '/records' => ReaderPage.records,
       '/methodology' => ReaderPage.methodology,
       '/corrections' => ReaderPage.corrections,
+      '/review' => ReaderPage.review,
       _ => ReaderPage.missing,
     });
   }
@@ -34,6 +36,7 @@ final class ReaderLocation {
       ReaderPage.detail => '/records/$publicId',
       ReaderPage.methodology => '/methodology',
       ReaderPage.corrections => '/corrections',
+      ReaderPage.review => '/review',
       ReaderPage.missing => '/not-found',
     },
   );
@@ -63,12 +66,19 @@ final class ReaderRouter extends RouterDelegate<ReaderLocation>
   final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
   ReaderLocation _location = const ReaderLocation(ReaderPage.records);
+  Future<bool> Function()? _leaveReview;
 
   @override
   ReaderLocation get currentConfiguration => _location;
 
   @override
   Future<void> setNewRoutePath(ReaderLocation configuration) async {
+    if (_location.page == ReaderPage.review &&
+        configuration.page != ReaderPage.review &&
+        !(await _leaveReview?.call() ?? true)) {
+      notifyListeners();
+      return;
+    }
     _location = configuration;
   }
 
@@ -82,6 +92,10 @@ final class ReaderRouter extends RouterDelegate<ReaderLocation>
   Future<bool> popRoute() async {
     if (await navigatorKey.currentState?.maybePop() ?? false) return true;
     if (_location.page == ReaderPage.records) return false;
+    if (_location.page == ReaderPage.review &&
+        !(await _leaveReview?.call() ?? true)) {
+      return true;
+    }
     _open(const ReaderLocation(ReaderPage.records));
     return true;
   }
@@ -90,17 +104,29 @@ final class ReaderRouter extends RouterDelegate<ReaderLocation>
   Widget build(BuildContext context) => Navigator(
     key: navigatorKey,
     pages: [
-      MaterialPage<void>(
-        key: const ValueKey('public-reader'),
-        child: ReaderShell(
-          environment: environment,
-          location: _location,
-          load: load,
-          open: (location) {
-            Router.navigate(context, () => _open(location));
-          },
+      if (_location.page == ReaderPage.review)
+        MaterialPage<void>(
+          key: const ValueKey('review-workspace'),
+          child: ReviewEntry(
+            exit: () => Router.navigate(
+              context,
+              () => _open(const ReaderLocation(ReaderPage.records)),
+            ),
+            registerLeave: (guard) => _leaveReview = guard,
+          ),
+        )
+      else
+        MaterialPage<void>(
+          key: const ValueKey('public-reader'),
+          child: ReaderShell(
+            environment: environment,
+            location: _location,
+            load: load,
+            open: (location) {
+              Router.navigate(context, () => _open(location));
+            },
+          ),
         ),
-      ),
     ],
     onDidRemovePage: (_) {},
   );

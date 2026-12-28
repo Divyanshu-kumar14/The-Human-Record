@@ -6,16 +6,17 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.matching import store as matching
 from . import auth, store
+from .session import authorization as browser_authorization
 
 router = APIRouter(prefix="/internal")
-Authorization = Annotated[str | None, Header()]
+Authorization = Annotated[str | None, Depends(browser_authorization)]
 Key = Annotated[UUID, Header(alias="Idempotency-Key")]
 Reason = Literal["faithful", "incorrect", "insufficient_evidence", "safety", "source_change",
                  "correction", "policy_change", "matching", "lineage", "assessment", "access_change"]
@@ -213,13 +214,18 @@ def versioned(db, claim_id, body):
     return current
 
 
+@router.get("/review-session")
+def review_session(authorization: Authorization = None):
+    return execute(authorization, "reviewer", "session_check", work=lambda db, actor: {"actor_id": actor["actor_id"]})
+
+
 @router.get("/reviews")
 def queue(authorization: Authorization = None, limit: Annotated[int, Query(ge=1, le=50)] = 25,
           after_priority: Annotated[int, Query(ge=0, le=4)] = 0, after_id: UUID = UUID(int=0)):
     def read(db, actor):
         rows = db.execute("""
             WITH ranked AS (
-                SELECT c.claim_id,c.revision,
+                SELECT c.claim_id,c.revision,c.harm_type,c.population,
                     CASE WHEN EXISTS (SELECT 1 FROM evidence.review_flags f
                         WHERE f.claim_id=c.claim_id AND f.resolved_at IS NULL AND f.kind='safety')
                         OR EXISTS (SELECT 1 FROM evidence.review_evidence e
@@ -252,18 +258,40 @@ def detail(claim_id: UUID, authorization: Authorization = None):
     def read(db, actor):
         current = store.candidate(db, claim_id)
         current["review"] = store.approval_status(db, current)
+        current["lineage"] = db.execute("""
+            SELECT l.claim_id,l.claim_revision,l.span_id,l.lineage_id,l.origin_id,l.dependency
+            FROM evidence.lineage_reviews l JOIN evidence.review_evidence e ON e.lineage_id=l.lineage_id
+            JOIN evidence.latest_claim_revisions c ON (e.claim_id,e.claim_revision)=(c.claim_id,c.revision)
+            WHERE e.claim_id=ANY(%s::uuid[]) ORDER BY l.claim_id,l.span_id
+            """, ([e["claim_id"] for e in current["refs"]["evidence"]],)).fetchall()
+        current["assessments"] = db.execute("""
+            SELECT a.assessment_id,a.claim_id,a.claim_revision,a.result
+            FROM evidence.current_incident_assessments a
+            WHERE a.incident_id=%s ORDER BY a.claim_id
+            """, ((current["refs"]["incident"] or {}).get("incident_id"),)).fetchall()
+        current["attributions"] = db.execute("""
+            SELECT attribution_id,actor_label,proposition,status FROM evidence.current_attribution_reviews
+            WHERE incident_id=%s ORDER BY attribution_id
+            """, ((current["refs"]["incident"] or {}).get("incident_id"),)).fetchall()
         current["matches"] = matching.suggest(db, matching.ClaimRef(claim_id, current["claim"]["revision"]))
         current["excerpts"] = db.execute("""
-            SELECT e.span_id,e.version_id,substring(p.normalized_text FROM e.start_offset+1
+            SELECT e.claim_id,e.span_id,e.version_id,substring(p.normalized_text FROM e.start_offset+1
                 FOR least(e.end_offset-e.start_offset,1200)) AS excerpt
             FROM evidence.review_evidence e JOIN evidence.document_version_content p USING (version_id)
-            WHERE (e.claim_id,e.claim_revision)=(%s,%s) AND e.sensitivity='internal'
+            JOIN evidence.latest_claim_revisions c ON (e.claim_id,e.claim_revision)=(c.claim_id,c.revision)
+            WHERE e.span_id=ANY(%s::uuid[]) AND e.claim_id=ANY(%s::uuid[]) AND e.sensitivity='internal'
                 AND e.screening='screened' AND e.source_state='active' AND e.retention_class='internal'
                 AND NOT e.citation_unavailable AND e.content_available
                 AND e.source_policy=e.captured_policy AND e.screened_policy=e.captured_policy AND e.latest_version_id=e.version_id
                 AND e.screened_at > clock_timestamp()-make_interval(days=>e.retention_days)
             ORDER BY e.span_id LIMIT 24
-            """, (claim_id, current["claim"]["revision"])).fetchall()
+            """, ([e["span_id"] for e in current["refs"]["evidence"]],
+                  [e["claim_id"] for e in current["refs"]["evidence"]])).fetchall()
+        current["accounts"] = db.execute("""
+            SELECT claim_id,revision,harm_type,population,scope,value_kind,lower_bound::text,upper_bound::text,
+                   approximate_value::text,qualifier,event_start,event_end,event_date_precision
+            FROM evidence.latest_claim_revisions WHERE claim_id=ANY(%s::uuid[]) ORDER BY claim_id
+            """, ([m["claim_id"] for m in current["refs"]["members"]],)).fetchall()
         return current
     return execute(authorization, "reviewer", "detail_read", entity=claim_id, work=read)
 

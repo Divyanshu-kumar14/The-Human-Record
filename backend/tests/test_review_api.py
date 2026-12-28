@@ -18,9 +18,13 @@ from backend.migrate import migrate
 from backend.review import auth
 
 
-async def request(method, path, token, body=None, key=None):
+async def request(method, path, token, body=None, key=None, extra_headers=(), raw=False):
     messages = []
-    headers = [(b"authorization", f"Bearer {token}".encode()), (b"content-type", b"application/json")]
+    from urllib.parse import urlsplit
+    uri = urlsplit(path)
+    headers = [(b"content-type", b"application/json"), *extra_headers]
+    if token is not None:
+        headers.append((b"authorization", f"Bearer {token}".encode()))
     if key:
         headers.append((b"idempotency-key", str(key).encode()))
     sent = False
@@ -36,12 +40,12 @@ async def request(method, path, token, body=None, key=None):
         messages.append(message)
 
     await app({"type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"},
-               "method": method, "path": path, "raw_path": path.encode(), "query_string": b"",
+               "method": method, "path": uri.path, "raw_path": uri.path.encode(), "query_string": uri.query.encode(),
                "headers": headers, "scheme": "https", "server": ("test", 443), "client": ("test", 1),
                "root_path": "", "http_version": "1.1"}, receive, send)
     start = messages[0]
     data = b"".join(m.get("body", b"") for m in messages[1:])
-    return start["status"], json.loads(data)
+    return (start["status"], dict(start["headers"]), data) if raw else (start["status"], json.loads(data))
 
 
 class Response:
@@ -287,3 +291,43 @@ class ReviewAPITests(unittest.TestCase):
         current = self.current()
         self.assertTrue(current["requires_second"])
         self.assertFalse(self.decision(current)["review"]["eligible"])
+
+    def test_browser_oauth_state_cookie_and_revocation(self):
+        from urllib.parse import parse_qs, urlsplit
+        from backend.review import session
+
+        with patch.dict(os.environ, {
+            "REVIEW_WEB_ORIGIN": "https://record.example",
+            "REVIEW_AUTHORIZE_URL": "https://id.example/authorize",
+            "REVIEW_TOKEN_URL": "https://id.example/token",
+            "REVIEW_TOKEN_AUTHORIZATION": "Basic fixture",
+        }), patch.object(session, "_exchange", return_value="first") as exchange:
+            status, headers, _ = asyncio.run(request("GET", "/review-auth/start", None, raw=True))
+            self.assertEqual(status, 303)
+            query = parse_qs(urlsplit(headers[b"location"].decode()).query)
+            self.assertEqual(query["code_challenge_method"], ["S256"])
+            login_cookie = headers[b"set-cookie"].split(b";")[0]
+            state = query["state"][0]
+            path = f"/review-auth/callback?code=fixture&state={state}"
+            self.assertEqual(asyncio.run(request("GET", path, None, raw=True))[0], 401)
+            status, returned, _ = asyncio.run(request("GET", path, None, extra_headers=[(b"cookie", login_cookie)], raw=True))
+            self.assertEqual(status, 303)
+            self.assertEqual(returned[b"location"], b"https://record.example/#/review")
+            self.assertIn(b"HttpOnly", returned[b"set-cookie"])
+            self.assertIn(b"Secure", returned[b"set-cookie"])
+            self.assertIn(b"SameSite=strict", returned[b"set-cookie"])
+            self.assertNotIn(b"first", returned[b"set-cookie"])
+            cookie = returned[b"set-cookie"].split(b";")[0]
+            self.assertEqual(asyncio.run(request("GET", path, None, extra_headers=[(b"cookie", login_cookie)], raw=True))[0], 401)
+            exchange.assert_called_once()
+            browser = [(b"cookie", cookie), (b"x-review-workspace", b"1")]
+            self.assertEqual(asyncio.run(request("GET", "/internal/review-session", None, extra_headers=browser))[0], 200)
+            self.assertEqual(asyncio.run(request("GET", "/internal/review-session", None, extra_headers=browser[:1]))[0], 403)
+            wrong_origin = browser + [(b"origin", b"https://untrusted.example")]
+            self.assertEqual(asyncio.run(request("POST", "/review-auth/logout", None, extra_headers=wrong_origin))[0], 403)
+            self.tokens["first"]["active"] = False
+            self.assertEqual(asyncio.run(request("GET", "/internal/review-session", None, extra_headers=browser))[0], 401)
+            self.tokens["first"]["active"] = True
+            correct_origin = browser + [(b"origin", b"https://record.example")]
+            self.assertEqual(asyncio.run(request("POST", "/review-auth/logout", None, extra_headers=correct_origin, raw=True))[0], 204)
+            self.assertEqual(asyncio.run(request("GET", "/internal/review-session", None, extra_headers=browser))[0], 401)

@@ -17,6 +17,9 @@ class FakeReview {
   bool revoked = false;
   bool blocked = false;
   bool approved = false;
+  bool publisher = false;
+  bool published = false;
+  bool publicationPaused = false;
   bool interrupted = false;
   bool conflict = false;
   int revision = 1;
@@ -81,7 +84,20 @@ class FakeReview {
     'blockers': blocked ? ['evidence_unavailable'] : [],
     'requires_second': false,
     'lifecycle': 'unassigned',
-    'publication': 'unpublished',
+    'publication': published ? 'published' : 'unpublished',
+    if (publisher)
+      'publication_detail': {
+        'state': published ? 'published' : 'unpublished',
+        'public_id': published ? 'r_1234567890123456' : null,
+        'revision': published ? 1 : null,
+        'hash': 'release-hash',
+        'blockers': [
+          if (!approved) 'current_approval_required',
+          if (publicationPaused) 'publication_paused',
+          if (published) 'already_published',
+        ],
+        'preview': {'description': 'Reviewed projection'},
+      },
     'matches': [],
     'lineage': [],
     'accounts': [],
@@ -103,7 +119,10 @@ class FakeReview {
       expect(request.headers['x-review-workspace'], '1');
       if (revoked) return response({'detail': 'session_invalid'}, 401);
       if (request.url.path == '/internal/review-session') {
-        return response({'actor_id': 'reviewer'});
+        return response({
+          'actor_id': 'reviewer',
+          'roles': ['reviewer', if (publisher) 'publisher'],
+        });
       }
       if (request.url.path == '/internal/reviews') {
         return response({
@@ -132,9 +151,20 @@ class FakeReview {
         writes++;
         key = request.headers['idempotency-key'];
         final body = object(jsonDecode(request.body));
+        if (request.url.path.endsWith('/withdraw')) {
+          expect(body['expected_revision'], 1);
+          published = false;
+          return response({'state': 'withdrawn'});
+        }
         expect(body['revision'], revision);
         expect(body['input_hash'], 'input-$revision');
         expect(body['preview_hash'], 'preview-$revision');
+        if (request.url.path == '/internal/publications') {
+          expect(body['publication_hash'], 'release-hash');
+          expect(body['expected_revision'], isNull);
+          published = true;
+          return response({'state': 'published'});
+        }
         if (conflict) {
           revision++;
           return response({'detail': 'review_inputs_changed'}, 409);
@@ -315,6 +345,40 @@ void main() {
       expect(find.text('Sign in'), findsOneWidget);
       expect(find.text('updated qualifier'), findsNothing);
       expect(fake.writes, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'publisher confirms release and can withdraw during publication pause',
+    (tester) async {
+      final fake = FakeReview()
+        ..publisher = true
+        ..approved = true;
+      await start(tester, fake);
+      final publish = find.widgetWithText(OutlinedButton, 'Publish');
+      await tester.scrollUntilVisible(publish, 400, scrollable: claimScroll());
+      await tester.tap(publish);
+      await tester.pumpAndSettle();
+      expect(find.text('Confirm publish projection'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Confirm submission'));
+      await tester.pumpAndSettle();
+      expect(fake.published, isTrue);
+      expect(fake.writes, 1);
+      fake.publicationPaused = true;
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+      final withdraw = find.widgetWithText(OutlinedButton, 'Withdraw');
+      await claimTop(tester);
+      await tester.scrollUntilVisible(withdraw, 400, scrollable: claimScroll());
+      expect(tester.widget<OutlinedButton>(publish).onPressed, isNull);
+      await tester.tap(withdraw);
+      await tester.pumpAndSettle();
+      expect(find.text('Confirm withdraw public record'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Confirm submission'));
+      await tester.pumpAndSettle();
+      expect(fake.published, isFalse);
+      expect(fake.writes, 2);
       await tester.pumpWidget(const SizedBox());
     },
   );

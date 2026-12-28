@@ -142,8 +142,9 @@ class ClaimEditor extends StatelessWidget {
 }
 
 class Fields extends StatelessWidget {
-  const Fields(this.values, {super.key});
+  const Fields(this.values, {this.exact = false, super.key});
   final ReviewObject values;
+  final bool exact;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -162,13 +163,19 @@ class Fields extends StatelessWidget {
               if (entry.value is List)
                 for (final item in entry.value as List)
                   if (item is Map)
-                    Fields(object(item))
+                    Fields(object(item), exact: exact)
                   else
-                    SelectableText(label(item))
+                    SelectableText(
+                      exact ? item?.toString() ?? 'null' : label(item),
+                    )
               else if (entry.value is Map)
-                Fields(object(entry.value))
+                Fields(object(entry.value), exact: exact)
               else
-                SelectableText(label(entry.value)),
+                SelectableText(
+                  exact
+                      ? entry.value?.toString() ?? 'null'
+                      : label(entry.value),
+                ),
             ],
           ),
         ),

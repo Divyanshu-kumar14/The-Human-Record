@@ -10,12 +10,14 @@ from uuid import uuid4
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from backend.evaluation.evaluate import load_split
 from backend.main import app
 from backend.matching.evaluate import insert_account
 from backend.migrate import migrate
 from backend.review import auth
+from backend.publication.reconcile import reconcile
 
 
 async def request(method, path, token, body=None, key=None, extra_headers=(), raw=False):
@@ -74,6 +76,9 @@ class ReviewAPITests(unittest.TestCase):
             if not db.execute("SELECT 1 FROM pg_roles WHERE rolname='human_record_review'").fetchone():
                 db.execute("CREATE ROLE human_record_review NOLOGIN")
             db.execute(Path("backend/review/grants.sql").read_text(), prepare=False)
+            if not db.execute("SELECT 1 FROM pg_roles WHERE rolname='human_record_reader'").fetchone():
+                db.execute("CREATE ROLE human_record_reader NOLOGIN")
+            db.execute(Path("backend/publication/grants.sql").read_text(), prepare=False)
 
     def setUp(self):
         self.db = psycopg.connect(self.dsn, row_factory=dict_row, autocommit=True)
@@ -130,6 +135,7 @@ class ReviewAPITests(unittest.TestCase):
                                  "scope": "review:workspace", "amr": ["mfa"]}
         self.env = patch.dict(os.environ, {
             "REVIEW_DATABASE_URL": self.dsn + "?options=-crole%3Dhuman_record_review",
+            "READER_DATABASE_URL": self.dsn + "?options=-crole%3Dhuman_record_reader",
             "REVIEW_INTROSPECTION_URL": "https://id.example/introspect", "REVIEW_ISSUER": "https://id.example",
             "REVIEW_AUDIENCE": "record", "REVIEW_CLIENT_ID": "workspace",
             "REVIEW_INTROSPECTION_AUTHORIZATION": "Basic fixture",
@@ -331,3 +337,227 @@ class ReviewAPITests(unittest.TestCase):
             correct_origin = browser + [(b"origin", b"https://record.example")]
             self.assertEqual(asyncio.run(request("POST", "/review-auth/logout", None, extra_headers=correct_origin, raw=True))[0], 204)
             self.assertEqual(asyncio.run(request("GET", "/internal/review-session", None, extra_headers=browser))[0], 401)
+
+
+    def publication_policy(self, *, citation=True, unsafe=False):
+        current = self.current()
+        claim = current["claim"]
+        version = "pub-" + uuid4().hex
+        metadata = {"label": "Reviewed synthetic report", "publisher": "Fictional publisher",
+                    "version_ref": "Reviewed reference A", "published_on": None}
+        if unsafe:
+            metadata["label"] = "https://restricted.example/private-title"
+        config = {"enabled": True, "approved_text": [claim[k] for k in (
+            "coarse_region", "qualifier", "population_detail", "scope_detail", "event_date_note") if claim[k]],
+            "citations": {str(self.version): metadata} if citation else {}}
+        self.db.execute("""
+            INSERT INTO evidence.policy_versions(version,rules,effective_on,reason,approved_by,approved_at)
+            VALUES (%s,%s,'2000-01-01','Synthetic publication policy','test',now())
+            """, (version, Jsonb({"publication": config})))
+        generation = self.db.execute("SELECT generation FROM evidence.review_policy").fetchone()["generation"]
+        self.call("POST", "/internal/review-policy", "admin", {
+            "version": version, "expected_generation": str(generation), "reason": "policy_change"}, uuid4())
+        return self.current()
+
+    def publish_body(self, current):
+        publication = current["publication_detail"]
+        return self.input(current, claim_id=current["claim"]["claim_id"],
+                          publication_hash=publication["hash"] or "0"*64,
+                          expected_revision=publication["revision"])
+
+    def release(self):
+        current = self.publication_policy()
+        self.assertIsNotNone(current["preview"]["public_account"], current["publication_detail"])
+        self.decision(current)
+        current = self.current()
+        body = self.publish_body(current)
+        key = uuid4()
+        result = self.call("POST", "/internal/publications", "publisher", body, key)
+        self.assertEqual(result, self.call("POST", "/internal/publications", "publisher", body, key))
+        self.assertEqual(result, self.call("GET", f"/internal/receipts/{key}", "publisher"))
+        return result, body
+
+    def test_publish_projection_roles_receipt_and_withdrawal_despite_pause(self):
+        current = self.publication_policy()
+        body = self.publish_body(current)
+        for token in ("first", "worker", "admin"):
+            self.call("POST", "/internal/publications", token, body, uuid4(), 403)
+        self.call("POST", "/internal/publications", "publisher", body, uuid4(), 409)
+        self.decision(current)
+        self.call("POST", "/internal/publications", "publisher", body, uuid4(), 409)
+        current = self.current()
+        body = self.publish_body(current)
+        preview = self.call("GET", f"/internal/publications/preview/{self.ref.claim_id}", "publisher")
+        self.assertEqual(preview["publication_detail"]["hash"], body["publication_hash"])
+        self.assertNotIn("refs", preview)
+        self.call("GET", self.path, "publisher", status=403)
+        self.call("POST", "/internal/publications", "publisher", {**body, "publication_hash": "0"*64}, uuid4(), 409)
+        key = uuid4()
+        result = self.call("POST", "/internal/publications", "publisher", body, key)
+        self.assertEqual(result, self.call("POST", "/internal/publications", "publisher", body, key))
+        public_id = result["public_id"]
+        path = f"/v1/incidents/{public_id}"
+        detail = self.call("GET", path, None)
+        self.assertEqual(detail["summary"]["id"], public_id)
+        self.assertEqual(detail["accounts"], preview["publication_detail"]["preview"]["accounts"])
+        self.assertNotIn(str(self.ref.claim_id), json.dumps(detail))
+        self.assertNotIn(str(self.version), json.dumps(detail))
+        from contracts.generate_reader import SCHEMAS, verify
+        verify(SCHEMAS["IncidentDetail"], detail, "live projection")
+        page = self.call("GET", "/v1/incidents?limit=1", None)
+        self.assertEqual([x["id"] for x in page["items"]], [public_id])
+        self.call("GET", f"/v1/incidents/{self.ref.claim_id}", None, status=404)
+        self.call("GET", "/v1/incidents?span_id=secret", None, status=422)
+        self.call("GET", "/v1/incidents?limit=500", None, status=422)
+        self.call("GET", "/v1/incidents?limit=1&limit=2", None, status=422)
+        self.call("GET", "/v1/methodology", None)
+        status, headers, _ = asyncio.run(request("GET", path, None, raw=True))
+        self.assertEqual(status, 200)
+        self.assertEqual(headers[b"cache-control"], b"no-store")
+        with psycopg.connect(os.environ["READER_DATABASE_URL"]) as reader:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                reader.execute("SELECT * FROM evidence.claim_revisions")
+        with psycopg.connect(os.environ["READER_DATABASE_URL"]) as reader:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                reader.execute("SELECT * FROM reader.snapshots")
+        pause = self.call("GET", "/internal/publication-control", "admin")
+        self.call("POST", "/internal/publication-control", "admin", {
+            "paused": True, "expected_generation": pause["generation"], "reason": "safety"}, uuid4())
+        self.call("POST", "/internal/publications", "publisher", self.publish_body(self.current()), uuid4(), 409)
+        withdraw_key = uuid4()
+        withdrawn = self.call("POST", f"/internal/publications/{public_id}/withdraw", "admin", {
+            "expected_revision": 1, "reason": "safety"}, withdraw_key)
+        self.assertEqual(withdrawn["state"], "withdrawn")
+        self.assertEqual(withdrawn, self.call("GET", f"/internal/receipts/{withdraw_key}", "admin"))
+        self.assertEqual(self.call("GET", path, None, status=410)["code"], "withdrawn")
+        self.assertEqual(self.call("GET", "/v1/incidents", None)["items"], [])
+        self.assertEqual(self.db.execute("SELECT count(*) n FROM evidence.publication_outbox WHERE public_id=%s",
+                                        (public_id,)).fetchone()["n"], 2)
+        self.assertEqual(self.db.execute("SELECT payload FROM reader.snapshots WHERE public_id=%s",
+                                        (public_id,)).fetchone()["payload"], detail)
+        # Keep the global pause isolated from subsequent tests.
+        self.db.execute("UPDATE evidence.publication_control SET paused=false")
+        self.assertIn("renewed_approval_required", self.current()["publication_detail"]["blockers"])
+        self.call("POST", "/internal/publications", "publisher", self.publish_body(self.current()), uuid4(), 409)
+
+    def test_source_change_revokes_before_outbox_delivery(self):
+        result, body = self.release()
+        public_id = result["public_id"]
+        self.db.execute("UPDATE evidence.documents SET citation_unavailable=true WHERE latest_version_id=%s",
+                        (self.version,))
+        self.assertEqual(self.call("GET", f"/v1/incidents/{public_id}", None, status=410)["code"], "withdrawn")
+        self.assertEqual(self.call("GET", "/v1/incidents", None)["items"], [])
+        self.call("POST", "/internal/publications", "publisher", body, uuid4(), 409)
+        self.assertEqual(self.db.execute("SELECT action FROM evidence.publication_outbox WHERE public_id=%s ORDER BY event_id",
+                                        (public_id,)).fetchall(), [{"action": "publish"}, {"action": "withdraw"}])
+        # Failed delivery rolls back its acknowledgement; the read path stays withdrawn.
+        with self.assertRaises(RuntimeError):
+            with psycopg.connect(os.environ["REVIEW_DATABASE_URL"]) as worker:
+                self.assertGreater(reconcile(worker), 0)
+                raise RuntimeError("controlled delivery failure")
+        self.assertEqual(self.call("GET", f"/v1/incidents/{public_id}", None, status=410)["code"], "withdrawn")
+        with psycopg.connect(os.environ["REVIEW_DATABASE_URL"]) as worker:
+            self.assertGreater(reconcile(worker), 0)
+            self.assertEqual(reconcile(worker), 0)
+        with patch.dict(os.environ, {"READER_DATABASE_URL": ""}):
+            self.assertEqual(self.call("GET", f"/v1/incidents/{public_id}", None, status=503)["code"], "unavailable")
+
+    def test_publication_requires_safe_version_citation_and_second_review(self):
+        for citation, unsafe in ((False, False), (True, True)):
+            current = self.publication_policy(citation=citation, unsafe=unsafe)
+            self.decision(current)
+            current = self.current()
+            self.assertTrue(current["review"]["eligible"])
+            self.assertIsNone(current["publication_detail"]["preview"])
+            self.call("POST", "/internal/publications", "publisher", self.publish_body(current), uuid4(), 409)
+        current = self.publication_policy()
+        self.call("POST", f"/internal/claims/{self.ref.claim_id}/revisions", body=self.input(
+            current, changes={"qualifier": None}), key=uuid4())
+        current = self.current()
+        self.assertTrue(current["requires_second"])
+        self.decision(current)
+        current = self.current()
+        self.call("POST", "/internal/publications", "publisher", self.publish_body(current), uuid4(), 409)
+        self.decision(current, action="second_approve", token="second")
+        current = self.current()
+        result = self.call("POST", "/internal/publications", "publisher", self.publish_body(current), uuid4())
+        self.db.execute("UPDATE evidence.review_principals SET roles='{}' WHERE actor_id=%s", (self.roles["second"],))
+        self.call("GET", f"/v1/incidents/{result['public_id']}", None, status=410)
+
+    def test_replacement_after_reapproval_and_methodology_revision(self):
+        result, _ = self.release()
+        path = f"/v1/incidents/{result['public_id']}"
+        current = self.current()
+        self.call("POST", f"/internal/claims/{self.ref.claim_id}/revisions", body=self.input(
+            current, changes={"qualifier": None}), key=uuid4())
+        self.call("GET", path, None, status=410)
+        current = self.current()
+        self.decision(current)
+        self.decision(self.current(), action="second_approve", token="second")
+        replaced = self.call("POST", "/internal/publications", "publisher", self.publish_body(self.current()), uuid4())
+        self.assertEqual(replaced["public_id"], result["public_id"])
+        self.assertEqual(replaced["revision"], 2)
+        self.assertEqual(self.call("GET", path, None)["revision"], 2)
+        self.publication_policy()
+        self.call("GET", path, None, status=410)
+
+
+    def test_concurrent_publication_and_source_revocation(self):
+        current = self.publication_policy()
+        self.decision(current)
+        body = self.publish_body(self.current())
+
+        def publish():
+            return asyncio.run(request("POST", "/internal/publications", "publisher", body, uuid4()))
+
+        def revoke():
+            with psycopg.connect(self.dsn) as db:
+                db.execute("UPDATE evidence.documents SET citation_unavailable=true WHERE latest_version_id=%s",
+                           (self.version,))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            release, revocation = pool.submit(publish), pool.submit(revoke)
+            revocation.result()
+            status, result = release.result()
+        self.assertIn(status, (200, 409), result)
+        if status == 200:
+            self.call("GET", f"/v1/incidents/{result['public_id']}", None, status=410)
+        self.assertEqual(self.call("GET", "/v1/incidents", None)["items"], [])
+        self.call("POST", "/internal/publications", "publisher", body, uuid4(), 409)
+
+
+    def test_bounded_filter_cursor_and_targeted_claim_withdrawal(self):
+        current = self.publication_policy()
+        self.decision(current)
+        first = self.call("POST", "/internal/publications", "publisher", self.publish_body(self.current()), uuid4())
+        # A separate fixture claim links the same version; a claim-specific correction must not withdraw it.
+        second_id = uuid4()
+        self.db.execute("""
+            INSERT INTO evidence.claim_revisions(claim_id,policy_version,harm_type,population,scope,value_kind,
+                lower_bound,upper_bound,original_expression)
+            VALUES (%s,%s,'injured','civilian','aggregate','exact',2,2,'2')
+            """, (second_id, self.policy))
+        self.db.execute("""
+            INSERT INTO evidence.claim_evidence SELECT %s,1,span_id,relationship
+            FROM evidence.claim_evidence WHERE claim_id=%s AND claim_revision=1
+            """, (second_id, self.ref.claim_id))
+        second_path = f"/internal/reviews/{second_id}"
+        current = self.call("GET", second_path)
+        self.call("POST", second_path+"/decision", body=self.input(
+            current, action="approve", expected_decision=None), key=uuid4())
+        second = self.call("POST", "/internal/publications", "publisher",
+                           self.publish_body(self.call("GET", second_path)), uuid4())
+        page = self.call("GET", "/v1/incidents?limit=1", None)
+        self.assertIsNotNone(page["next_cursor"])
+        following = self.call("GET", "/v1/incidents?limit=1&cursor="+page["next_cursor"], None)
+        self.assertEqual({page["items"][0]["id"], following["items"][0]["id"]},
+                         {first["public_id"], second["public_id"]})
+        self.assertIsNone(following["next_cursor"])
+        self.call("GET", "/v1/incidents?harm_type=injured&cursor="+page["next_cursor"], None, status=422)
+        filtered = self.call("GET", "/v1/incidents?harm_type=injured&limit=2", None)
+        self.assertIn(second["public_id"], {row["id"] for row in filtered["items"]})
+        self.call("POST", self.path+"/flags", body=self.input(self.current(), kind="correction"), key=uuid4())
+        self.call("GET", f"/v1/incidents/{first['public_id']}", None, status=410)
+        self.call("GET", f"/v1/incidents/{second['public_id']}", None)
+        self.assertEqual([row["id"] for row in self.call("GET", "/v1/incidents", None)["items"]],
+                         [second["public_id"]])

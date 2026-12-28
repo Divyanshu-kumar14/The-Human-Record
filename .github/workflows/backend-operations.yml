@@ -1,0 +1,35 @@
+name: Backend operations
+
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'contracts/**'
+      - '.github/workflows/backend-operations.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'contracts/**'
+      - '.github/workflows/backend-operations.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned uv
+        run: |
+          python3 -m venv "$RUNNER_TEMP/backend-tools"
+          "$RUNNER_TEMP/backend-tools/bin/pip" install uv==0.12.17
+          echo "$RUNNER_TEMP/backend-tools/bin" >> "$GITHUB_PATH"
+      - run: docker pull postgres:17
+      - run: backend/operations/rehearse.sh --suite
+      - run: backend/operations/rehearse.sh

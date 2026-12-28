@@ -1,8 +1,10 @@
 import asyncio
 import json
 import os
+import subprocess
 import time
 import unittest
+from statistics import quantiles
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
@@ -13,11 +15,16 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from backend.evaluation.evaluate import load_split
+from backend.extraction.worker import manual_draft
+from backend.ingest import execute as ingest
+from backend.ingestion.feed import IngestionError
+from backend.ingestion.store import load_source, manual_import
 from backend.main import app
 from backend.matching.evaluate import insert_account
 from backend.migrate import migrate
 from backend.review import auth
 from backend.publication.reconcile import reconcile
+from backend.operations.metrics import report
 
 
 async def request(method, path, token, body=None, key=None, extra_headers=(), raw=False):
@@ -505,6 +512,128 @@ class ReviewAPITests(unittest.TestCase):
         self.assertEqual(self.call("GET", path, None)["revision"], 2)
         self.publication_policy()
         self.call("GET", path, None, status=410)
+
+    def test_demo_fixture_lifecycle_and_quarantined_restore(self):
+        from argparse import Namespace
+        from psycopg.conninfo import make_conninfo
+
+        self.db.execute("""
+            UPDATE evidence.source_registry SET allowed_content_types=ARRAY['text/plain'],
+                public_citation_allowed=true, external_processing_allowed=false WHERE source_id=%s
+            """, (self.policy,))
+        latencies = []
+
+        def draft(count):
+            text = f"Through 2025-06-10, {count} civilians were injured."
+            with self.db.transaction():
+                version, reason = manual_import(self.db, load_source(self.db, self.policy),
+                                                "SYN-DEMO", text.encode(), "en")
+                self.assertIsNone(reason)
+                job = self.db.execute("SELECT job_id FROM evidence.extraction_jobs WHERE version_id=%s",
+                                      (version,)).fetchone()["job_id"]
+            raw = json.dumps({"spans": [{"start": 0, "end": len(text), "quote": text}]}).encode()
+            self.assertEqual(manual_draft(self.dsn, job, raw), "done")
+            claim = self.db.execute("SELECT claim_id FROM evidence.extraction_candidates WHERE job_id=%s",
+                                    (job,)).fetchone()["claim_id"]
+            self.version = version
+            self.path = f"/internal/reviews/{claim}"
+            return claim, version
+
+        def publish(count):
+            current = self.publication_policy()
+            self.call("POST", "/internal/publications", "publisher", self.publish_body(current), uuid4(), 409)
+            self.decision(current)
+            current = self.current()
+            if current["requires_second"]:
+                self.decision(current, action="second_approve", token="second")
+            current = self.current()
+            result = self.call("POST", "/internal/publications", "publisher", self.publish_body(current), uuid4())
+            path = f"/v1/incidents/{result['public_id']}"
+            started = time.monotonic()
+            detail = self.call("GET", path, None)
+            latencies.append((time.monotonic() - started) * 1000)
+            self.assertEqual(detail["accounts"][0]["reported"]["lower"], count)
+            self.assertTrue(detail["citations"])
+            self.assertEqual(len(detail["accounts"][0]["citation_ids"]), 1)
+            self.assertNotIn(str(self.version), json.dumps(detail))
+            return result, path
+
+        first_claim, first_version = draft(10)
+        first, old_path = publish(10)
+        affected = self.db.execute("""
+            SELECT public_id FROM evidence.publication_dependencies WHERE kind='version' AND reference=%s
+            """, (str(first_version),)).fetchall()
+        self.assertIn({"public_id": first["public_id"]}, affected)
+        corrected_claim, corrected_version = draft(12)
+        self.assertNotEqual(first_version, corrected_version)
+        self.assertNotEqual(first_claim, corrected_claim)
+        for item in affected:
+            self.call("GET", f"/v1/incidents/{item['public_id']}", None, status=410)
+        corrected, corrected_path = publish(12)
+        self.assertEqual(self.call("GET", old_path, None, status=410)["code"], "withdrawn")
+        self.assertEqual([item["id"] for item in self.call("GET", "/v1/incidents", None)["items"]],
+                         [corrected["public_id"]])
+
+        backup_dir = os.environ.get("DEMO_BACKUP_DIR")
+        if backup_dir:
+            archive = Path(backup_dir) / "before-withdrawal.gpg"
+            started = time.monotonic()
+            subprocess.run(["backend/operations/backup.sh", str(archive),
+                            os.environ["DEMO_BACKUP_RECIPIENT"]], check=True)
+            backup_seconds = time.monotonic() - started
+
+        pause = self.call("GET", "/internal/publication-control", "admin")
+        paused = self.call("POST", "/internal/publication-control", "admin", {
+            "paused": True, "expected_generation": pause["generation"], "reason": "safety"}, uuid4())
+        self.call("POST", "/internal/publications", "publisher", self.publish_body(self.current()), uuid4(), 409)
+        self.call("POST", f"/internal/publications/{corrected['public_id']}/withdraw", "admin", {
+            "expected_revision": corrected["revision"], "reason": "safety"}, uuid4())
+        self.call("GET", corrected_path, None, status=410)
+        ingest(self.dsn, Namespace(command="pause-source", source_id=self.policy, reason="operator_pause"))
+        with self.assertRaisesRegex(IngestionError, "source_inactive"):
+            manual_import(self.db, load_source(self.db, self.policy), "SYN-DEMO", b"new", "en")
+        self.assertEqual(self.call("GET", "/v1/incidents", None)["items"], [])
+        self.call("POST", "/internal/publication-control", "admin", {
+            "paused": False, "expected_generation": paused["generation"], "reason": "safety"}, uuid4(), 409)
+        self.db.execute("UPDATE evidence.publication_control SET paused=false")
+        self.assertTrue(self.db.execute("""
+            SELECT 1 FROM evidence.review_audit WHERE after_ref->>'public_id'=%s
+            """, (corrected["public_id"],)).fetchone())
+        with psycopg.connect(os.environ["REVIEW_DATABASE_URL"]) as worker:
+            while reconcile(worker):
+                pass
+        metrics = report(self.db)
+        self.assertGreaterEqual(metrics["queue"]["measured_jobs"], 1)
+        self.assertGreaterEqual(metrics["reviewed_items"], 2)
+        if backup_dir:
+            target = "demo_restored"
+            started = time.monotonic()
+            subprocess.run(["backend/operations/restore.sh", str(archive), target], check=True)
+            recovery_seconds = time.monotonic() - started
+            restored_dsn = make_conninfo(self.dsn, dbname=target)
+            with psycopg.connect(restored_dsn, row_factory=dict_row) as recovered:
+                self.assertTrue(recovered.execute("SELECT paused FROM evidence.publication_control").fetchone()["paused"])
+                self.assertEqual(recovered.execute("SELECT count(*) AS n FROM reader.current_records WHERE payload IS NOT NULL").fetchone()["n"], 0)
+                self.assertEqual(recovered.execute("SELECT count(*) AS n FROM evidence.source_registry WHERE state='active'").fetchone()["n"], 0)
+                self.assertEqual(recovered.execute("SELECT count(*) AS n FROM evidence.review_principals WHERE cardinality(roles)>0").fetchone()["n"], 0)
+                self.assertTrue(recovered.execute("SELECT 1 FROM evidence.review_audit WHERE action='restore_quarantine'").fetchone())
+                self.assertEqual(recovered.execute("SELECT count(*) AS n FROM evidence.publication_outbox WHERE reconciled_at IS NULL AND action='withdraw'").fetchone()["n"], 2)
+                while reconcile(recovered):
+                    pass
+                self.assertEqual(recovered.execute("SELECT count(*) AS n FROM evidence.publication_outbox WHERE reconciled_at IS NULL").fetchone()["n"], 0)
+                # Explicitly grant the reader view on the isolated test database to probe the API.
+                recovered.execute(Path("backend/publication/grants.sql").read_text(), prepare=False)
+            reader_dsn = make_conninfo(restored_dsn, options="-crole=human_record_reader")
+            with patch.dict(os.environ, {"READER_DATABASE_URL": reader_dsn}):
+                self.call("GET", corrected_path, None, status=410)
+                self.call("GET", old_path, None, status=410)
+                self.call("GET", "/v1/incidents", None, status=503)
+            print("DEMO_EVIDENCE", json.dumps({
+                "backup_seconds": round(backup_seconds, 2), "quarantine_seconds": round(recovery_seconds, 2),
+                "reader_probe_count": len(latencies),
+                "reader_probe_p95_ms": round(quantiles(latencies, n=100, method="inclusive")[94], 2),
+                "metrics": metrics,
+            }, default=str))
 
 
     def test_concurrent_publication_and_source_revocation(self):

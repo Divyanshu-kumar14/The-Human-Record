@@ -1,5 +1,5 @@
 // Keep this build number in sync with pubspec.yaml.
-const trackerBuild = '3';
+const trackerBuild = '4';
 const reviewPrefix = '/internal/v1';
 
 Map<String, String> trackerHeaders(String environment) => {

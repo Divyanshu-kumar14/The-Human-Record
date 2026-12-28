@@ -1,0 +1,94 @@
+name: iOS and iPadOS candidate
+
+on:
+  pull_request:
+    paths:
+      - 'apps/tracker_flutter/**'
+      - 'contracts/**'
+      - '.github/workflows/ios-candidate.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/tracker_flutter/**'
+      - 'contracts/**'
+      - '.github/workflows/ios-candidate.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: apps/tracker_flutter
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+
+jobs:
+  simulator:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version-file: apps/tracker_flutter/pubspec.yaml
+          cache: true
+      - run: xcodebuild -version
+      - name: Check Xcode supports an internal-only TestFlight export
+        run: |
+          xcodebuild -help > "$RUNNER_TEMP/xcode-help.txt" 2>&1
+          grep -Fq testFlightInternalTestingOnly "$RUNNER_TEMP/xcode-help.txt"
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build ios --debug --simulator --no-pub --dart-define=APP_ENV=demo
+      - name: Install and launch on an iPhone and an iPad simulator
+        run: |
+          runtime=com.apple.CoreSimulator.SimRuntime.iOS-26-2
+          for type in iPhone iPad; do
+            device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          runtime, family = sys.argv[1:]
+          print(next(item["udid"] for item in json.load(sys.stdin)["devices"][runtime]
+                     if item["name"].startswith(family)))
+          ' "$runtime" "$type")
+            xcrun simctl boot "$device"
+            xcrun simctl bootstatus "$device" -b
+            xcrun simctl install "$device" build/ios/iphonesimulator/Runner.app
+            xcrun simctl launch "$device" org.thehumanrecord.tracker
+            xcrun simctl shutdown "$device"
+          done
+
+  staging:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 40
+    environment: ios-staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version-file: apps/tracker_flutter/pubspec.yaml
+          cache: true
+      - run: xcodebuild -version
+      - run: flutter pub get --enforce-lockfile
+      - name: Sign and verify the internal TestFlight build
+        env:
+          IOS_TEAM_ID: ${{ vars.IOS_TEAM_ID }}
+          IOS_APP_LINK_HOST: ${{ vars.IOS_APP_LINK_HOST }}
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: bash ios/build-candidate.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-staging-candidate
+          path: ${{ runner.temp }}/ios-staging-candidate
+          if-no-files-found: error
+          retention-days: 14

@@ -6,6 +6,7 @@ const buildConfig = AppConfig(
   environment: String.fromEnvironment('APP_ENV', defaultValue: 'demo'),
   apiOriginOverride: String.fromEnvironment('API_ORIGIN'),
   androidAppLinkHost: String.fromEnvironment('ANDROID_APP_LINK_HOST'),
+  iosAppLinkHost: String.fromEnvironment('IOS_APP_LINK_HOST'),
 );
 
 final class AppConfig {
@@ -13,6 +14,7 @@ final class AppConfig {
     required this.environment,
     String apiOriginOverride = '',
     this.androidAppLinkHost = '',
+    this.iosAppLinkHost = '',
   }) : assert(
          environment == 'demo' ||
              environment == 'staging' ||
@@ -35,6 +37,7 @@ final class AppConfig {
 
   final String environment;
   final String androidAppLinkHost;
+  final String iosAppLinkHost;
   final String _apiOriginOverride;
 
   String get apiOrigin {

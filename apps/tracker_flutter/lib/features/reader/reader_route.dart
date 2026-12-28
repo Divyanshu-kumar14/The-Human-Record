@@ -44,9 +44,9 @@ final class ReaderLocation {
 }
 
 final class ReaderRouteParser extends RouteInformationParser<ReaderLocation> {
-  const ReaderRouteParser({this.androidAppLinkHost = ''});
+  const ReaderRouteParser({this.appLinkHost = ''});
 
-  final String androidAppLinkHost;
+  final String appLinkHost;
 
   @override
   Future<ReaderLocation> parseRouteInformation(
@@ -54,9 +54,9 @@ final class ReaderRouteParser extends RouteInformationParser<ReaderLocation> {
   ) async {
     final uri = routeInformation.uri;
     if (!uri.hasScheme && !uri.hasAuthority) return ReaderLocation.fromUri(uri);
-    if (androidAppLinkHost.isNotEmpty &&
+    if (appLinkHost.isNotEmpty &&
         uri.scheme == 'https' &&
-        uri.authority == androidAppLinkHost &&
+        uri.authority == appLinkHost &&
         !uri.hasQuery &&
         !uri.hasFragment) {
       final location = ReaderLocation.fromUri(Uri(path: uri.path));

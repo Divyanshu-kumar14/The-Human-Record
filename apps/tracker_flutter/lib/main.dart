@@ -58,10 +58,13 @@ class _TrackerAppState extends State<TrackerApp> {
       highContrastDarkTheme: theme(Brightness.dark, contrast: 1),
       routerDelegate: _router,
       routeInformationParser: ReaderRouteParser(
-        androidAppLinkHost:
-            !kIsWeb && defaultTargetPlatform == TargetPlatform.android
-            ? widget.config.androidAppLinkHost
-            : '',
+        appLinkHost: kIsWeb
+            ? ''
+            : switch (defaultTargetPlatform) {
+                TargetPlatform.android => widget.config.androidAppLinkHost,
+                TargetPlatform.iOS => widget.config.iosAppLinkHost,
+                _ => '',
+              },
       ),
     );
   }

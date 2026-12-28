@@ -142,7 +142,11 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
     });
   }
 
-  Future<void> _refresh({String? select, bool more = false, bool background = false}) async {
+  Future<void> _refresh({
+    String? select,
+    bool more = false,
+    bool background = false,
+  }) async {
     if (_busy || !mounted) return;
     final epoch = ++_epoch;
     setState(() {
@@ -218,7 +222,6 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
     final navigator = Navigator.of(context);
     navigator.popUntil((current) => current == route);
     navigator.pop();
-
   }
 
   Future<void> _verifySession() async {
@@ -235,7 +238,8 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
   }
 
   Future<bool> _confirm(String title, String description, String button) async {
-    final result = await _show<bool>( (context) => AlertDialog(
+    final result = await _show<bool>(
+      (context) => AlertDialog(
         title: Text(title),
         content: Text(description),
         actions: [
@@ -299,7 +303,8 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
 
   Future<String?> _reason(String action, String defaultReason) async {
     var reason = defaultReason;
-    final result = await _show<String>((context) => StatefulBuilder(
+    final result = await _show<String>(
+      (context) => StatefulBuilder(
         builder: (context, update) => AlertDialog(
           title: Text('Confirm $action'),
           content: Column(
@@ -492,18 +497,18 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
     if (next != null && mounted) await _decide('hold', next: next);
   }
 
-  Future<String?> _choose(String title, List<String> choices) =>
-      _show<String>((context) => SimpleDialog(
-          title: Text(title),
-          children: [
-            for (final choice in choices)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(context, choice),
-                child: Text(label(choice)),
-              ),
-          ],
-        ),
-      );
+  Future<String?> _choose(String title, List<String> choices) => _show<String>(
+    (context) => SimpleDialog(
+      title: Text(title),
+      children: [
+        for (final choice in choices)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, choice),
+            child: Text(label(choice)),
+          ),
+      ],
+    ),
+  );
 
   ReviewObject _incidentRef(ReviewObject row) => {
     'incident_id': row['incident_id'],
@@ -555,7 +560,8 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
   Future<void> _split() async {
     final d = _detail!;
     final selected = <String>{};
-    final result = await _show<bool>((context) => StatefulBuilder(
+    final result = await _show<bool>(
+      (context) => StatefulBuilder(
         builder: (context, update) => AlertDialog(
           title: const Text('Select claims for the new incident'),
           content: SizedBox(
@@ -630,7 +636,8 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
     var dependency = current?['dependency'] as String? ?? 'unknown';
     var origin = current?['origin_id']?.toString() ?? '';
     var originKey = 0;
-    final result = await _show<bool>((context) => StatefulBuilder(
+    final result = await _show<bool>(
+      (context) => StatefulBuilder(
         builder: (context, update) => AlertDialog(
           title: const Text('Review evidence lineage'),
           content: Column(
@@ -665,7 +672,10 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
                 ),
               ),
               TextButton(
-                onPressed: () => update(() { origin = uuid(); originKey++; }),
+                onPressed: () => update(() {
+                  origin = uuid();
+                  originKey++;
+                }),
                 child: const Text('Create origin reference'),
               ),
             ],
@@ -724,7 +734,8 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
     final d = _detail!;
     var spanId = '';
     var relation = 'supports';
-    final result = await _show<bool>((context) => StatefulBuilder(
+    final result = await _show<bool>(
+      (context) => StatefulBuilder(
         builder: (context, update) => AlertDialog(
           title: const Text('Link exact evidence span'),
           content: Column(
@@ -765,7 +776,11 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
       ),
     );
     final id = spanId.trim();
-    if (result != true || !mounted || !_canWrite || _detail != d || id.isEmpty) {
+    if (result != true ||
+        !mounted ||
+        !_canWrite ||
+        _detail != d ||
+        id.isEmpty) {
       return;
     }
     setState(() {
@@ -796,7 +811,8 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
     }
     final spans = {for (final e in d.evidence) e['span_id'] as String: e};
     final lineage = records(d.data['lineage']);
-    final result = await _show<bool>((context) => StatefulBuilder(
+    final result = await _show<bool>(
+      (context) => StatefulBuilder(
         builder: (context, update) => AlertDialog(
           title: const Text('Review attribution separately'),
           content: SizedBox(

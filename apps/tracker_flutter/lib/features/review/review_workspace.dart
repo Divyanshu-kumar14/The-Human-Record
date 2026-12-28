@@ -1024,10 +1024,16 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
     final publication = d.data['publication_detail'] == null
         ? <String, dynamic>{}
         : object(d.data['publication_detail']);
-    final publicationBlockers = List<String>.from(publication['blockers'] as List? ?? []);
-    final canPublish = _canDecide && _roles.contains('publisher') &&
-        publication['hash'] != null && publicationBlockers.isEmpty;
-    final canWithdraw = _canDecide &&
+    final publicationBlockers = List<String>.from(
+      publication['blockers'] as List? ?? [],
+    );
+    final canPublish =
+        _canDecide &&
+        _roles.contains('publisher') &&
+        publication['hash'] != null &&
+        publicationBlockers.isEmpty;
+    final canWithdraw =
+        _canDecide &&
         (_roles.contains('publisher') || _roles.contains('administrator')) &&
         publication['state'] == 'published';
     final canApprove =
@@ -1132,11 +1138,13 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
       const SizedBox(height: 12),
       _heading('Publication'),
       if (publication['public_id'] != null)
-        SelectableText('${publication['public_id']} · revision ${publication['revision']}'),
-      for (final blocker in publicationBlockers)
-        Text(label(blocker)),
+        SelectableText(
+          '${publication['public_id']} · revision ${publication['revision']}',
+        ),
+      for (final blocker in publicationBlockers) Text(label(blocker)),
       if (publication['preview'] != null)
         ExpansionTile(
+          key: PageStorageKey('publication-${d.id}'),
           title: const Text('Complete public projection'),
           children: [
             Fields(object(publication['preview']), exact: true),
@@ -1147,22 +1155,28 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
         spacing: 8,
         children: [
           OutlinedButton(
-            onPressed: canPublish ? () => _submit(
-              'publish projection', '/publications', d.versioned({
-                'claim_id': d.id,
-                'publication_hash': publication['hash'],
-                'expected_revision': publication['revision'],
-              }),
-            ) : null,
+            onPressed: canPublish
+                ? () => _submit(
+                    'publish projection',
+                    '/publications',
+                    d.versioned({
+                      'claim_id': d.id,
+                      'publication_hash': publication['hash'],
+                      'expected_revision': publication['revision'],
+                    }),
+                  )
+                : null,
             child: const Text('Publish'),
           ),
           OutlinedButton(
-            onPressed: canWithdraw ? () => _submit(
-              'withdraw public record',
-              '/publications/${publication['public_id']}/withdraw',
-              {'expected_revision': publication['revision']},
-              reason: 'safety',
-            ) : null,
+            onPressed: canWithdraw
+                ? () => _submit(
+                    'withdraw public record',
+                    '/publications/${publication['public_id']}/withdraw',
+                    {'expected_revision': publication['revision']},
+                    reason: 'safety',
+                  )
+                : null,
             child: const Text('Withdraw'),
           ),
         ],

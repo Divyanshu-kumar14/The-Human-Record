@@ -165,11 +165,17 @@ class Fields extends StatelessWidget {
                   if (item is Map)
                     Fields(object(item), exact: exact)
                   else
-                    SelectableText(exact ? item?.toString() ?? 'null' : label(item))
+                    SelectableText(
+                      exact ? item?.toString() ?? 'null' : label(item),
+                    )
               else if (entry.value is Map)
                 Fields(object(entry.value), exact: exact)
               else
-                SelectableText(exact ? entry.value?.toString() ?? 'null' : label(entry.value)),
+                SelectableText(
+                  exact
+                      ? entry.value?.toString() ?? 'null'
+                      : label(entry.value),
+                ),
             ],
           ),
         ),

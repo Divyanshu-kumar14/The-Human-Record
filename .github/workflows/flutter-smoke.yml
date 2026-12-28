@@ -51,7 +51,7 @@ jobs:
       - run: flutter test --no-pub
       - name: Export the resolved Dart dependency inventory
         run: |
-          flutter pub deps --no-dev --json > "$RUNNER_TEMP/reader-dependencies.json"
+          flutter pub deps --json > "$RUNNER_TEMP/reader-dependencies.json"
           python3 -m json.tool "$RUNNER_TEMP/reader-dependencies.json" > /dev/null
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

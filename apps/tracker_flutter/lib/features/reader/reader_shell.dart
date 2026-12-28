@@ -101,7 +101,9 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
       _pageRequest = _observed(widget.source.page(_filters, _cursor));
     }
     if (page == ReaderPage.detail) {
-      _detailRequest = _observed(widget.source.detail(widget.location.publicId!));
+      _detailRequest = _observed(
+        widget.source.detail(widget.location.publicId!),
+      );
     }
     if (page == ReaderPage.methodology) {
       late final Future<Methodology> request;

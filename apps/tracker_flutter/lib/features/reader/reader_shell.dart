@@ -98,10 +98,10 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
     final page = widget.location.page;
     if ((page == ReaderPage.records || page == ReaderPage.detail) &&
         _validYear) {
-      _pageRequest = widget.source.page(_filters, _cursor);
+      _pageRequest = _observed(widget.source.page(_filters, _cursor));
     }
     if (page == ReaderPage.detail) {
-      _detailRequest = widget.source.detail(widget.location.publicId!);
+      _detailRequest = _observed(widget.source.detail(widget.location.publicId!));
     }
     if (page == ReaderPage.methodology) {
       late final Future<Methodology> request;
@@ -111,8 +111,15 @@ class _ReaderShellState extends State<ReaderShell> with WidgetsBindingObserver {
         }
         return value;
       });
-      _methodRequest = request;
+      _methodRequest = _observed(request);
     }
+  }
+
+  Future<T> _observed<T>(Future<T> request) {
+    // A resume or timer callback can complete before the next widget frame.
+    // FutureBuilder still receives the original failure when it subscribes.
+    unawaited(request.then<void>((_) {}, onError: (Object _, StackTrace _) {}));
+    return request;
   }
 
   @override

@@ -192,7 +192,11 @@ void main() {
     }
     expect(editable.focusNode.hasFocus, true);
     OutlinedButton? focusedButton;
-    for (var i = 0; i < 8 && focusedButton?.key != const ValueKey(_first); i++) {
+    for (
+      var i = 0;
+      i < 8 && focusedButton?.key != const ValueKey(_first);
+      i++
+    ) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();
       focusedButton = FocusManager.instance.primaryFocus?.context

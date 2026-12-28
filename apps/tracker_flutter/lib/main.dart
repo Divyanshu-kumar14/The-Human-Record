@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app/app_config.dart';
@@ -56,7 +57,12 @@ class _TrackerAppState extends State<TrackerApp> {
       highContrastTheme: theme(Brightness.light, contrast: 1),
       highContrastDarkTheme: theme(Brightness.dark, contrast: 1),
       routerDelegate: _router,
-      routeInformationParser: const ReaderRouteParser(),
+      routeInformationParser: ReaderRouteParser(
+        androidAppLinkHost:
+            !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+            ? widget.config.androidAppLinkHost
+            : '',
+      ),
     );
   }
 }

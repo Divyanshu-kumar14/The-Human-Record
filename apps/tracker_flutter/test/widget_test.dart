@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/testing.dart';
 import 'package:reader_contract/reader_demo_fixture.dart';
@@ -29,9 +30,13 @@ void _size(WidgetTester tester, Size size) {
 Future<void> _start(
   WidgetTester tester, {
   ReaderLoader load = loadDemoReader,
+  String androidAppLinkHost = '',
 }) => tester.pumpWidget(
   TrackerApp(
-    config: const AppConfig(environment: 'demo'),
+    config: AppConfig(
+      environment: 'demo',
+      androidAppLinkHost: androidAppLinkHost,
+    ),
     load: load,
   ),
 );
@@ -49,6 +54,35 @@ Future<void> _route(WidgetTester tester, String path) async {
 }
 
 void main() {
+  testWidgets('Android app links open only canonical public details', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const host = 'reader.example.org';
+    final location = '/records/$_first';
+    await _start(tester, androidAppLinkHost: host);
+    await _route(tester, 'https://$host$location');
+    expect(find.text(_disagreement), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(_search, findsOneWidget);
+    for (final link in [
+      'http://$host$location',
+      'https://$host:8443$location',
+      'https://$host.example$location',
+      'https://reader@$host$location',
+      'https://$host$location?next=https://external.example',
+      'https://$host$location#review',
+      'https://$host/review',
+      'https://$host/records/private-id',
+    ]) {
+      await _route(tester, link);
+      expect(find.text('Record unavailable'), findsOneWidget, reason: link);
+      expect(find.text(_disagreement), findsNothing, reason: link);
+    }
+  });
+
   testWidgets(
     'rotation and system back preserve the current route and search',
     (tester) async {

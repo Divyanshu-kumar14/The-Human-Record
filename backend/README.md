@@ -22,6 +22,8 @@ To run the constraint suite, set `TEST_DATABASE_URL` to a disposable PostgreSQL 
 uv run --project backend --locked python -m unittest discover -s backend/tests -v
 ```
 
+The extraction integration tests also use curl 8.4 or newer and create and drop isolated databases and a temporary role. Use a disposable PostgreSQL instance with a test account that can create databases and roles.
+
 ## Ingesting approved sources
 
 Use the ingestion CLI from a trusted operator environment with `DATABASE_URL` set. A clean database starts without any source entries. Follow the [demo source policy](../specs/Demo%20Corpus%20and%20Source%20Policy.md) before enabling one. For a local synthetic demo, register only this fixture source after migrating.
@@ -47,6 +49,39 @@ uv run --project backend --locked python -m backend.ingest import-text \
 ```
 
 After a real RSS source is individually approved, record its configured HTTPS feed URL, exact approved hosts, RSS media types, polling interval and byte limit in the registry. The RSS worker needs curl 8.4 or newer. Run `python -m backend.ingest schedule` periodically and `python -m backend.ingest work-once` to process a due poll, using the same `uv run --project backend --locked` prefix. Only the configured feed and approved redirects are fetched. Each poll considers up to the first 100 RSS 2.0 items. Feed items without a stable GUID or HTTPS link are skipped. The feed channel must declare English for its items to be eligible for screening. Absence from a rolling feed does not establish withdrawal.
+
+## Claim extraction
+
+The ingestion workflow queues an `extract_version` job once it retains screened text. Extraction records an internal candidate revision or a hold reason and links each candidate to exact offsets on the screened version. Subgroups link to their parent count. Each count keeps its reported meaning, and reporting cutoffs stay with their respective aggregate claims. The supported sentence patterns cover screened English fixtures and explicitly worded counts. Other phrasing, ambiguous context, privacy markers and incomplete spans go on hold. Editorial review is required for every candidate.
+
+### Model worker
+
+After migrating, create a PostgreSQL group role named `human_record_extractor` and apply `backend/extraction/grants.sql` as the schema owner. Use a dedicated login that inherits only that group’s grants in `EXTRACTION_DATABASE_URL`. The grants expose the extraction queue, the screened and externally permitted input function, and the candidate storage. Configure a broker approved under the source policy and protect its Unix socket with filesystem permissions. The broker holds the upstream provider configuration and credentials.
+
+```sh
+uv run --project backend --locked python -m backend.extract work-once \
+  --socket /run/human-record/extraction.sock --extractor-version example-1 \
+  --max-attempt-microusd 5000 --daily-microusd 500000
+```
+
+Run the worker periodically. The broker contract is `POST /extract` over the supplied socket. The JSON request includes untrusted normalized text, version references, the span schema and token limits. Enforce these limits with the provider’s tokenizer and request controls, disable tools, and return the raw schema-conforming JSON object. Use HTTP 429 for quota exhaustion and 5xx for transient failures. The worker limits calls to 15 seconds and provider attempts to three per job. It opens the circuit for two minutes after three consecutive failed attempts. Change `--extractor-version` when changing model or broker behavior.
+
+Set both spend limits from the approved provider pricing and use the same limits across worker invocations. The worker reserves each attempt’s configured upper cost before sending it and totals reservations by UTC day. The broker must keep the complete cost of each request, including any internal retries, within that upper cost. The examples use millionths of a US dollar. Cache hits reuse offsets, and each hit is validated against the currently permitted text.
+
+### Manual drafts and reprocessing
+
+Use `DATABASE_URL` from a trusted operator environment. Select whole sentences, copying the exact screened text and counting Unicode code points from zero. The `end` offset is exclusive. A single sentence occupying the complete normalized fixture can use this selection file:
+
+```json
+{"spans":[{"start":0,"end":26,"quote":"10 civilians were injured."}]}
+```
+
+```sh
+uv run --project backend --locked python -m backend.extract manual-draft JOB_ID selection.json
+uv run --project backend --locked python -m backend.extract reprocess JOB_ID REQUEST_UUID
+```
+
+Manual drafting works with screened text when the broker is unavailable or external processing is disallowed. For unreadable or unsupported source text, an operator can import a corrected screened version with provenance before selecting spans. Reprocessing a completed or dead job queues a new draft with the same evidence version while it remains permitted. Reuse the request UUID when retrying the same reprocessing request. Earlier candidate revisions and holds remain available for review.
 
 RSS captures store identifiers and hashes of the parsed item plus its channel language. They do not retain feed XML or unreviewed descriptions. Use queued `screen_version` IDs to compare the normalized text with the permitted source and then run `approve-text SOURCE_ID FILE VERSION_ID --language en --screened`. The file must normalize to the exact captured text. An optional `--citation` records an individually reviewed HTTPS reference, with registry permission, without fetching it. Items that fail screening remain withheld. Raw snapshots and restricted-class material are outside this intake path. No archive service is contacted.
 

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tracker_flutter/app/app_config.dart';
 import 'package:tracker_flutter/features/reader/reader_content.dart';
 import 'package:tracker_flutter/features/reader/reader_data.dart';
+import 'package:tracker_flutter/features/reader/reader_route.dart';
 import 'package:tracker_flutter/main.dart';
 
 const _first = 'r_4q8k3m7p2c9t6d5x';
@@ -20,38 +21,57 @@ void _size(WidgetTester tester, Size size) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
-Future<void> _start(WidgetTester tester, {ReaderLoader load = loadDemoReader}) =>
-    tester.pumpWidget(TrackerApp(config: const AppConfig(environment: 'demo'), load: load));
+Future<void> _start(
+  WidgetTester tester, {
+  ReaderLoader load = loadDemoReader,
+}) => tester.pumpWidget(
+  TrackerApp(
+    config: const AppConfig(environment: 'demo'),
+    load: load,
+  ),
+);
 
 Future<void> _route(WidgetTester tester, String path) async {
-  await tester.binding.handlePushRouteInformation(RouteInformation(uri: Uri.parse(path)));
+  final router = tester.widget<Router<ReaderLocation>>(
+    find.byType(Router<ReaderLocation>),
+  );
+  final provider =
+      router.routeInformationProvider! as PlatformRouteInformationProvider;
+  await provider.didPushRouteInformation(
+    RouteInformation(uri: Uri.parse(path)),
+  );
   await tester.pumpAndSettle();
 }
 
 void main() {
-  testWidgets('rotation and system back preserve the current route and search', (tester) async {
-    _size(tester, const Size(390, 760));
-    await _start(tester);
-    await tester.pumpAndSettle();
-    expect(find.text('Demo build · Fictional records'), findsOneWidget);
+  testWidgets(
+    'rotation and system back preserve the current route and search',
+    (tester) async {
+      _size(tester, const Size(390, 760));
+      await _start(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Demo build · Fictional records'), findsOneWidget);
 
-    await tester.enterText(_search, 'Area A');
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(_disagreement));
-    await tester.pumpAndSettle();
-    expect(find.text('At least 10 people'), findsOneWidget);
-    expect(find.text('Preliminary estimate.'), findsOneWidget);
+      await tester.enterText(_search, 'Area A');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_disagreement));
+      await tester.pumpAndSettle();
+      expect(find.text('At least 10 people'), findsOneWidget);
+      expect(find.text('Preliminary estimate.'), findsOneWidget);
 
-    tester.view.physicalSize = const Size(760, 390);
-    await tester.pumpAndSettle();
-    expect(find.text('Up to 8 people'), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(_search).controller?.text, 'Area A');
-    expect(find.text('Displacement report in Area B'), findsNothing);
-  });
+      tester.view.physicalSize = const Size(760, 390);
+      await tester.pumpAndSettle();
+      expect(find.text('Up to 8 people'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(_search).controller?.text, 'Area A');
+      expect(find.text('Displacement report in Area B'), findsNothing);
+    },
+  );
 
-  testWidgets('wide selection keeps index and versioned sources accessible', (tester) async {
+  testWidgets('wide selection keeps index and versioned sources accessible', (
+    tester,
+  ) async {
     _size(tester, const Size(1200, 800));
     await _start(tester);
     await tester.pumpAndSettle();
@@ -65,7 +85,10 @@ void main() {
     await tester.drag(detail, const Offset(0, -650));
     await tester.pumpAndSettle();
     expect(find.text('Sources and versions').hitTestable(), findsOneWidget);
-    expect(find.textContaining('Area A revised estimate').hitTestable(), findsWidgets);
+    expect(
+      find.textContaining('Area A revised estimate').hitTestable(),
+      findsWidgets,
+    );
 
     tester.view.physicalSize = const Size(850, 800);
     await tester.pumpAndSettle();
@@ -73,7 +96,9 @@ void main() {
     expect(find.text('Sources and versions'), findsOneWidget);
   });
 
-  testWidgets('public links, browser back and withdrawal keep safe states', (tester) async {
+  testWidgets('public links, browser back and withdrawal keep safe states', (
+    tester,
+  ) async {
     await _start(tester);
     await _route(tester, '/records/$_first');
     expect(find.text(_disagreement), findsOneWidget);
@@ -87,17 +112,30 @@ void main() {
     await _route(tester, '/internal/review');
     expect(find.text('Record unavailable'), findsOneWidget);
     await _route(tester, '/corrections');
-    expect(find.text('Correction intake is currently unavailable.'), findsOneWidget);
+    expect(
+      find.text('Correction intake is currently unavailable.'),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('loading, unavailable service, retry and empty differ', (tester) async {
+  testWidgets('loading, unavailable service, retry and empty differ', (
+    tester,
+  ) async {
     final request = Completer<ReaderData>();
     final fixture = await loadDemoReader();
     var attempts = 0;
-    await _start(tester, load: () async {
-      if (++attempts == 1) return request.future;
-      return ReaderData(pages: const [], details: const {}, withdrawn: const {}, methodology: fixture.methodology);
-    });
+    await _start(
+      tester,
+      load: () async {
+        if (++attempts == 1) return request.future;
+        return ReaderData(
+          pages: const [],
+          details: const {},
+          withdrawn: const {},
+          methodology: fixture.methodology,
+        );
+      },
+    );
     expect(find.bySemanticsLabel('Loading records'), findsOneWidget);
     request.completeError(StateError('Fixture unavailable'));
     await tester.pumpAndSettle();
@@ -108,7 +146,9 @@ void main() {
     expect(find.text('No public records'), findsOneWidget);
   });
 
-  testWidgets('pagination, search and filters distinguish no matches', (tester) async {
+  testWidgets('pagination, search and filters distinguish no matches', (
+    tester,
+  ) async {
     await _start(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Load more records'));
@@ -129,10 +169,15 @@ void main() {
     expect(find.text('Displacement report in Area B'), findsNothing);
   });
 
-  testWidgets('200 percent text and keyboard navigation on compact layouts', (tester) async {
+  testWidgets('200 percent text and keyboard navigation on compact layouts', (
+    tester,
+  ) async {
     _size(tester, const Size(390, 760));
     tester.platformDispatcher.textScaleFactorTestValue = 2;
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(highContrast: true);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     await _start(tester);
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
@@ -156,9 +201,14 @@ void main() {
     final data = await loadDemoReader();
     final displacement = data.details['r_7h2s6n4w8p5f9j3b']!;
     final zero = data.details['r_3t6v8q5k4m9d2s7f']!;
-    expect(displacement.accounts.map((account) => quantityLabel(account.reported)),
-        ['Count unquantified', 'None reported']);
-    expect(displacement.accounts.first.reported.qualifier, 'Reported as several.');
+    expect(
+      displacement.accounts.map((account) => quantityLabel(account.reported)),
+      ['Count unquantified', 'None reported'],
+    );
+    expect(
+      displacement.accounts.first.reported.qualifier,
+      'Reported as several.',
+    );
     expect(periodLabel(zero.summary.eventPeriod), 'Date unknown');
     expect(quantityLabel(zero.accounts.single.reported), '0 people');
   });

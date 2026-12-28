@@ -25,9 +25,10 @@ String contentionLabel(Contention value) => switch (value) {
 String periodLabel(EventPeriod period) => switch (period.precision) {
   DatePrecision.day => period.start!,
   DatePrecision.range => '${period.start} to ${period.end}',
-  DatePrecision.approximate => period.end == null
-      ? 'Around ${period.start}'
-      : 'Approximately ${period.start} to ${period.end}',
+  DatePrecision.approximate =>
+    period.end == null
+        ? 'Around ${period.start}'
+        : 'Approximately ${period.start} to ${period.end}',
   DatePrecision.unknown => 'Date unknown',
 };
 
@@ -88,10 +89,13 @@ class ReaderScrollPage extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (beforeTitle case final widget?) widget,
+            ?beforeTitle,
             Semantics(
               header: true,
-              child: Text(title, style: Theme.of(context).textTheme.headlineMedium),
+              child: Text(
+                title,
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
             ),
             const SizedBox(height: 12),
             ...children,
@@ -136,7 +140,9 @@ class IncidentContent extends StatelessWidget {
       beforeTitle: back,
       title: summary.title,
       children: [
-        Text('${summary.region ?? 'Area unknown'} · ${periodLabel(summary.eventPeriod)}'),
+        Text(
+          '${summary.region ?? 'Area unknown'} · ${periodLabel(summary.eventPeriod)}',
+        ),
         const SizedBox(height: 8),
         Text(detail.description),
         _heading(context, 'What sources report'),
@@ -155,9 +161,15 @@ class IncidentContent extends StatelessWidget {
                   Text(quantityLabel(account.reported)),
                   if (account.reported.qualifier case final qualifier?)
                     Text(qualifier),
-                  Text('${_populationLabel(account.population)} · ${_scopeLabel(account.scope)}'),
-                  Text('Reporting period · ${periodLabel(account.reportingPeriod)}'),
-                  Text('${supportLabel(account.support)} · ${contentionLabel(account.contention)}'),
+                  Text(
+                    '${_populationLabel(account.population)} · ${_scopeLabel(account.scope)}',
+                  ),
+                  Text(
+                    'Reporting period · ${periodLabel(account.reportingPeriod)}',
+                  ),
+                  Text(
+                    '${supportLabel(account.support)} · ${contentionLabel(account.contention)}',
+                  ),
                   const SizedBox(height: 8),
                   Text(account.explanation),
                   Text('Sources · ${sources(account.citationIds)}'),
@@ -185,7 +197,9 @@ class IncidentContent extends StatelessWidget {
           ),
         _heading(context, 'Revision history'),
         for (final revision in detail.history)
-          Text('Revision ${revision.revision} · ${revision.publishedOn}\n${revision.note}'),
+          Text(
+            'Revision ${revision.revision} · ${revision.publishedOn}\n${revision.note}',
+          ),
         const SizedBox(height: 12),
         Text('Record ${summary.id} · Revision ${detail.revision}'),
         Text('Methodology ${detail.methodologyVersion}'),

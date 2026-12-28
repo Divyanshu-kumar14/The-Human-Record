@@ -75,12 +75,16 @@ def dart_models():
 }}""")
             continue
         properties = schema["properties"]
-        if set(schema["required"]) != set(properties) or schema["additionalProperties"] is not False:
+        required = set(schema["required"])
+        optional = set(properties) - required
+        if (not required <= set(properties) or schema["additionalProperties"] is not False
+                or any(not nullable(properties[key]) for key in optional)):
             raise ValueError(f"{name} must declare a closed object with explicit fields")
-        constructor = "\n".join(f"    required this.{camel(key)}," for key in properties)
+        constructor = "\n".join(f"    {'required ' if key in required else ''}this.{camel(key)}," for key in properties)
         fields = "\n".join(f"  final {dart_type(prop)} {camel(key)};" for key, prop in properties.items())
         args = "\n".join(f"      {camel(key)}: {decode(prop, 'json[' + repr(key) + ']')}," for key, prop in properties.items())
-        keys = "\n".join(f"      '{key}'," for key in properties)
+        keys = "\n".join(f"      '{key}'," for key in properties if key in required)
+        optional_keys = ", const {" + ", ".join(repr(key) for key in sorted(optional)) + "}" if optional else ""
         blocks.append(f"""final class {name} {{
   const {name}({{
 {constructor}
@@ -91,14 +95,14 @@ def dart_models():
   factory {name}.fromJson(Map<String, Object?> json) {{
     _checkKeys(json, const {{
 {keys}
-    }});
+    }}{optional_keys});
     return {name}(
 {args}
     );
   }}
 }}""")
-    blocks.append("""void _checkKeys(Map<String, Object?> json, Set<String> keys) {
-  if (json.length != keys.length || !keys.every(json.containsKey)) {
+    blocks.append("""void _checkKeys(Map<String, Object?> json, Set<String> keys, [Set<String> optional = const {}]) {
+  if (!keys.every(json.containsKey) || json.keys.any((key) => !keys.contains(key) && !optional.contains(key))) {
     throw const FormatException('Unexpected fields in the reader response');
   }
 }""")
@@ -119,10 +123,10 @@ def verify(schema, value, where):
     if type(value) is not expected:
         raise ValueError(f"{where}: expected {kind}")
     if kind == "object":
-        if set(value) != set(schema["required"]):
+        if not set(schema["required"]) <= set(value) <= set(schema["properties"]):
             raise ValueError(f"{where}: unexpected or missing fields")
-        for key, prop in schema["properties"].items():
-            verify(prop, value[key], f"{where}.{key}")
+        for key, item in value.items():
+            verify(schema["properties"][key], item, f"{where}.{key}")
     elif kind == "array":
         if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", float("inf")):
             raise ValueError(f"{where}: item count exceeds schema")

@@ -1,38 +1,36 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app/app_config.dart';
+import 'features/reader/reader_api.dart';
 import 'features/reader/reader_data.dart';
 import 'features/reader/reader_route.dart';
 
-void main() => runApp(
-  TrackerApp(
-    config: buildConfig,
-    load:
-        const String.fromEnvironment('APP_ENV', defaultValue: 'demo') == 'demo'
-        ? loadDemoReader
-        : null,
-  ),
-);
+void main() => runApp(const TrackerApp(config: buildConfig));
 
 class TrackerApp extends StatefulWidget {
-  const TrackerApp({required this.config, this.load, super.key});
+  const TrackerApp({required this.config, this.load, this.source, super.key});
 
   final AppConfig config;
   final ReaderLoader? load;
+  final ReaderSource? source;
 
   @override
   State<TrackerApp> createState() => _TrackerAppState();
 }
 
 class _TrackerAppState extends State<TrackerApp> {
+  late final ReaderSource _source = widget.source ??
+      (widget.load == null ? ReaderApi(Uri.parse(widget.config.apiOrigin)) : FixtureReader(widget.load!));
   late final ReaderRouter _router = ReaderRouter(
     environment: widget.config.environment,
-    load: widget.load,
+    source: _source,
+    fixture: widget.load != null,
   );
 
   @override
   void dispose() {
     _router.dispose();
+    _source.close();
     super.dispose();
   }
 

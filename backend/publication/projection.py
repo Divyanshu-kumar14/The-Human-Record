@@ -4,6 +4,8 @@ import re
 from datetime import date
 from hashlib import sha256
 
+from contracts.generate_reader import SCHEMAS
+
 
 def safe_text(value, limit):
     return (isinstance(value, str) and 0 < len(value.strip()) <= limit and len(value) <= limit
@@ -46,10 +48,16 @@ def project_claim(claim, preview, evidence, rules, attributions, attribution_lin
             return None, "evidence_unavailable"
         version = str(e["version_id"])
         meta = citations_config.get(version)
-        if not isinstance(meta, dict) or set(meta) != {"label", "publisher", "version_ref", "published_on"}:
+        fields = {"label", "publisher", "version_ref", "published_on"}
+        if not isinstance(meta, dict) or not fields <= set(meta) <= fields | {"public_url"}:
             return None, "public_citation_required"
         if not all(safe_text(meta[k], limit) for k, limit in (("label", 160), ("publisher", 100), ("version_ref", 80))):
             return None, "public_citation_invalid"
+        url = meta.get("public_url")
+        if url is not None:
+            spec = SCHEMAS["Citation"]["properties"]["public_url"]
+            if not isinstance(url, str) or len(url) > spec["maxLength"] or not re.fullmatch(spec["pattern"], url):
+                return None, "public_citation_invalid"
         published = meta["published_on"]
         if published is not None:
             try:

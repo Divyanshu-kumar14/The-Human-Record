@@ -16,6 +16,7 @@ An approved, immutable `evidence.policy_versions.rules` object must contain expl
         "label": "Reviewed fictional report",
         "publisher": "Fictional publisher",
         "version_ref": "Reviewed reference A",
+        "public_url": "https://example.org/reviewed-report",
         "published_on": null
       }
     }
@@ -23,7 +24,7 @@ An approved, immutable `evidence.policy_versions.rules` object must contain expl
 }
 ```
 
-Review all labels, public references, qualifiers, geography, date notes and attribution labels for safety and citation reachability before approving the policy. Attribution entries in `approved_text` use the exact combined actor and proposition label shown in the preview. A new policy (with renewed review) is required to change this metadata. A missing or unsafe citation, unapproved free text, unsupported scope, count outside the contract's exact integer range, or incompatible geography prevents release. The projection excludes raw URLs, excerpts, storage references and internal identifiers. Source permission, screening, retention, content availability, current policy and exact version must still pass the existing evidence gate.
+Review all labels, public references, qualifiers, geography, date notes and attribution labels for safety and citation reachability before approving the policy. Attribution entries in `approved_text` use the exact combined actor and proposition label shown in the preview. A new policy (with renewed review) is required to change this metadata. A missing or unsafe citation, unapproved free text, unsupported scope, count outside the contract's exact integer range, or incompatible geography prevents release. The optional `public_url` must be explicitly reviewed for the exact source version. It permits only public HTTPS hostnames and simple paths, with no query, fragment, port or credentials. Omit the field when a safe link is unavailable. The projection excludes raw source URLs, excerpts, storage references and internal identifiers. Source permission, screening, retention, content availability, current policy and exact version must still pass the existing evidence gate.
 
 The publisher reviews the complete projection and hash, then submits `POST /internal/publications` with the claim revision and hashes, publication hash, expected public revision (null for first release), reason and an idempotency key. All incident members must have current independent approvals where required. The publisher role can fetch the sanitized preview at `GET /internal/publications/preview/{claim_id}`; a desktop reviewer with both reviewer and publisher grants can publish from the workspace. The administrator can pause or resume new releases using `GET/POST /internal/publication-control` and its current generation. Publisher or administrator can withdraw an existing record with `POST /internal/publications/{public_id}/withdraw`, expected revision, reason and idempotency key. Withdrawal remains available during a publication pause.
 

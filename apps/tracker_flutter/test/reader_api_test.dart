@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:reader_contract/reader_demo_fixture.dart';
 import 'package:reader_contract/reader_models.dart';
+import 'package:tracker_flutter/app/api_compatibility.dart';
 import 'package:tracker_flutter/features/reader/reader_api.dart';
 import 'package:tracker_flutter/features/reader/reader_content.dart';
 import 'package:tracker_flutter/features/reader/reader_data.dart';
@@ -25,7 +26,7 @@ void main() {
         origin,
         client: MockClient((request) async {
           expect(request.url.origin, origin.origin);
-          expect(request.headers['x-tracker-build'], '2');
+          expect(request.headers['x-tracker-build'], trackerBuild);
           expect(request.headers['x-tracker-environment'], 'demo');
           expect(
             request.headers.keys.map((key) => key.toLowerCase()),

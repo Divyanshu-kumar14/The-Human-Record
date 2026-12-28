@@ -15,8 +15,10 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "org.thehumanrecord.tracker_flutter"
+        manifestPlaceholders["appLinkHost"] =
+            providers.environmentVariable("ANDROID_APP_LINK_HOST").getOrElse("app-links.invalid")
+        manifestPlaceholders["cleartextTraffic"] = "false"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -29,11 +31,21 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("candidate") {
+            storeFile = providers.environmentVariable("ANDROID_KEYSTORE").orNull?.let { file(it) }
+            storePassword = providers.environmentVariable("ANDROID_STORE_PASSWORD").orNull
+            keyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+            keyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
+        }
+    }
+
     buildTypes {
+        debug {
+            manifestPlaceholders["cleartextTraffic"] = "true"
+        }
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("candidate")
         }
     }
 }

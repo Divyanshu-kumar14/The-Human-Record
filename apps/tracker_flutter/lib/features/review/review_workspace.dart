@@ -32,6 +32,7 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
   ReviewObject? _cursor;
   ReviewDetail? _detail;
   String? _actor;
+  List<String> _roles = [];
   String? _message;
   String? _pending;
   bool _pendingEdit = false;
@@ -128,6 +129,7 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
         _ready = false;
         _signInRequired = true;
         _actor = null;
+        _roles = [];
         _detail = null;
         _items = [];
         _cursor = null;
@@ -178,6 +180,7 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
           _stale = true;
         }
         _actor = actor;
+        _roles = List<String>.from(session['roles'] as List? ?? []);
         _items = [
           ...(more ? _items : <ReviewObject>[]),
           ...records(page['items']),
@@ -1018,6 +1021,15 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
       ], 'Claim and preview');
     }
     final review = d.review;
+    final publication = d.data['publication_detail'] == null
+        ? <String, dynamic>{}
+        : object(d.data['publication_detail']);
+    final publicationBlockers = List<String>.from(publication['blockers'] as List? ?? []);
+    final canPublish = _canDecide && _roles.contains('publisher') &&
+        publication['hash'] != null && publicationBlockers.isEmpty;
+    final canWithdraw = _canDecide &&
+        (_roles.contains('publisher') || _roles.contains('administrator')) &&
+        publication['state'] == 'published';
     final canApprove =
         _canDecide && d.blockers.isEmpty && review['primary'] == null;
     final canSecond =
@@ -1118,14 +1130,41 @@ class _ReviewWorkspaceState extends State<ReviewWorkspace>
       if (review['next_action'] != null)
         Text('Next action · ${label(review['next_action'])}'),
       const SizedBox(height: 12),
-      const Text(
-        'Publication and withdrawal are enabled with the publication service.',
-      ),
-      const Wrap(
+      _heading('Publication'),
+      if (publication['public_id'] != null)
+        SelectableText('${publication['public_id']} · revision ${publication['revision']}'),
+      for (final blocker in publicationBlockers)
+        Text(label(blocker)),
+      if (publication['preview'] != null)
+        ExpansionTile(
+          title: const Text('Complete public projection'),
+          children: [
+            Fields(object(publication['preview']), exact: true),
+            SelectableText('Publication hash · ${publication['hash']}'),
+          ],
+        ),
+      Wrap(
         spacing: 8,
         children: [
-          OutlinedButton(onPressed: null, child: Text('Publish')),
-          OutlinedButton(onPressed: null, child: Text('Withdraw')),
+          OutlinedButton(
+            onPressed: canPublish ? () => _submit(
+              'publish projection', '/publications', d.versioned({
+                'claim_id': d.id,
+                'publication_hash': publication['hash'],
+                'expected_revision': publication['revision'],
+              }),
+            ) : null,
+            child: const Text('Publish'),
+          ),
+          OutlinedButton(
+            onPressed: canWithdraw ? () => _submit(
+              'withdraw public record',
+              '/publications/${publication['public_id']}/withdraw',
+              {'expected_revision': publication['revision']},
+              reason: 'safety',
+            ) : null,
+            child: const Text('Withdraw'),
+          ),
         ],
       ),
       _heading('Edit structured draft'),

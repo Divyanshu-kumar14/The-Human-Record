@@ -23,3 +23,13 @@ GRANT UPDATE (closed_by) ON evidence.incident_claims TO human_record_review;
 -- PostgreSQL row locks require UPDATE permission on at least one column.  The immutable
 -- revision trigger prevents the service from updating this column.
 GRANT UPDATE (revision) ON evidence.claim_revisions TO human_record_review;
+GRANT USAGE ON SCHEMA reader TO human_record_review;
+GRANT SELECT, INSERT ON reader.records, reader.snapshots TO human_record_review;
+GRANT UPDATE (revision,withdrawn,valid_until,review_after) ON reader.records TO human_record_review;
+GRANT SELECT, INSERT, UPDATE ON reader.methodology TO human_record_review;
+GRANT SELECT, INSERT ON evidence.publication_subjects, evidence.publication_dependencies,
+    evidence.publication_outbox TO human_record_review;
+GRANT DELETE ON evidence.publication_dependencies TO human_record_review;
+GRANT SELECT ON evidence.publication_control TO human_record_review;
+GRANT UPDATE (paused,generation) ON evidence.publication_control TO human_record_review;
+GRANT UPDATE (reconciled_at) ON evidence.publication_outbox TO human_record_review;

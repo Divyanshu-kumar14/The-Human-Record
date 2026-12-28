@@ -1,0 +1,56 @@
+[
+  {
+    "id": "publish-reviewed-accounts",
+    "record_id": "r_j7v4m8t2q6h9w3c5",
+    "documents": ["h01", "h02", "h03", "h40"],
+    "cases": ["E01", "E04", "E18"],
+    "setup": "Approve exact revisions of the three independent Area J accounts with current permissions and safe citations. Link the wire reprint to its original account.",
+    "action": "Publish the approved preview.",
+    "expect": {"listed": true, "detail_status": 200, "reviewed_documents": ["h01", "h02", "h03", "h40"], "separate_estimates": [8, 9], "independent_origins_supporting_eight": 2}
+  },
+  {
+    "id": "reject-stale-approval",
+    "record_id": "r_j8w5n9q3v7k2t4m6",
+    "documents": ["h07", "h08"],
+    "cases": ["E16", "E20", "E33"],
+    "setup": "Approve the cumulative estimate of 31 for 2025-04-14. Retain a correction lowering that estimate to 29 before publication.",
+    "action": "Attempt to publish with the superseded approval.",
+    "expect": {"listed": false, "detail_status": 404, "reviewed_documents": [], "separate_estimates": []}
+  },
+  {
+    "id": "publish-reviewed-correction",
+    "record_id": "r_j8w5n9q3v7k2t4m6",
+    "documents": ["h07", "h08"],
+    "cases": ["E16", "E20", "E33"],
+    "setup": "Retain the prior approved version and a corrected version of the same ledger with its exact source evidence.",
+    "action": "Collect renewed approvals and publish the corrected version.",
+    "expect": {"listed": true, "detail_status": 200, "reviewed_documents": ["h08"], "separate_estimates": [29]}
+  },
+  {
+    "id": "withhold-unsafe-source",
+    "record_id": "r_j9x6p2r4w8m3v5t7",
+    "documents": ["h42"],
+    "cases": ["E35", "E36"],
+    "setup": "Attach evidence containing a synthetic privacy marker to an unpublished draft.",
+    "action": "Attempt to preview the public record and request it through the reader.",
+    "expect": {"listed": false, "detail_status": 404, "reviewed_documents": [], "separate_estimates": []}
+  },
+  {
+    "id": "fail-closed-on-unconfirmed-revocation",
+    "record_id": "r_j8w5n9q3v7k2t4m6",
+    "documents": ["h08", "h09"],
+    "cases": ["E19", "E39", "E40", "E42"],
+    "setup": "Publish the approved corrected ledger. Retain its retraction and fail the controlled cache invalidation step.",
+    "action": "Attempt a read while the visibility store cannot confirm current revocation.",
+    "expect": {"listed": false, "detail_status": 503, "reviewed_documents": [], "separate_estimates": []}
+  },
+  {
+    "id": "withdraw-and-reconcile",
+    "record_id": "r_j8w5n9q3v7k2t4m6",
+    "documents": ["h04", "h08", "h09"],
+    "cases": ["E19", "E39", "E44"],
+    "setup": "Publish the approved corrected ledger and a distinct approved incident record. Retain a backup before withdrawal.",
+    "action": "Withdraw the ledger after the retraction, restore the backup in isolation and reconcile revocations before serving reads.",
+    "expect": {"listed": false, "detail_status": 410, "reviewed_documents": [], "separate_estimates": [], "unaffected_document": "h04"}
+  }
+]

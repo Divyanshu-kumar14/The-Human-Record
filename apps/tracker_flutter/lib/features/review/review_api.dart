@@ -138,6 +138,34 @@ class ReviewApi {
   );
   Future<ReviewDetail> detail(String id) async =>
       ReviewDetail(await _request('GET', '/internal/reviews/$id'));
+  Future<ReviewObject> sourceHealth([String? after]) => _request(
+    'GET',
+    Uri(
+      path: '/internal/source-health',
+      queryParameters: {'after': ?after},
+    ).toString(),
+  );
+  Future<ReviewObject> sourceFollowups([int? after]) => _request(
+    'GET',
+    Uri(
+      path: '/internal/source-followups',
+      queryParameters: {if (after != null) 'after': '$after'},
+    ).toString(),
+  );
+  Future<ReviewObject> sourceClaims(int job, [ReviewObject? cursor]) =>
+      _request(
+        'GET',
+        Uri(
+          path: '/internal/source-followups/$job/claims',
+          queryParameters: {
+            if (cursor != null) ...{
+              'after_claim': '${cursor['claim_id']}',
+              'after_revision': '${cursor['claim_revision']}',
+              'after_version': '${cursor['version_id']}',
+            },
+          },
+        ).toString(),
+      );
   Future<ReviewObject> write(String path, ReviewObject body, String key) =>
       _request('POST', '/internal$path', body: body, key: key);
   Future<ReviewObject> receipt(String key) =>

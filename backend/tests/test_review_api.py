@@ -18,6 +18,7 @@ from backend.evaluation.evaluate import load_split
 from backend.extraction.worker import manual_draft
 from backend.ingest import execute as ingest
 from backend.ingestion.feed import IngestionError
+from backend.ingestion import monitor
 from backend.ingestion.store import load_source, manual_import
 from backend.main import app
 from backend.matching.evaluate import insert_account
@@ -471,6 +472,132 @@ class ReviewAPITests(unittest.TestCase):
             self.assertEqual(reconcile(worker), 0)
         with patch.dict(os.environ, {"READER_DATABASE_URL": ""}):
             self.assertEqual(self.call("GET", f"/v1/incidents/{public_id}", None, status=503)["code"], "unavailable")
+
+    def test_monitored_source_change_deletion_and_permission_revocation(self):
+        from argparse import Namespace
+
+        url = "https://source.example/synthetic-report"
+        first = b"Through 2025-06-10, 10 civilians were injured."
+        corrected = b"Through 2025-06-10, 12 civilians were injured."
+        self.db.execute("""
+            UPDATE evidence.source_registry SET connector_type='manual',
+                allowed_content_types=ARRAY['text/plain'], approved_hosts=ARRAY['source.example'],
+                max_bytes=4096,min_poll_interval_seconds=60,approved_by='Synthetic approver',
+                reviewed_at=clock_timestamp(),permission_reference='Synthetic test permission',
+                permission_expires_at=clock_timestamp()+interval '2 hours',owner='Synthetic editor'
+            WHERE source_id=%s
+            """, (self.policy,))
+
+        def draft(body):
+            with self.db.transaction():
+                version, reason = manual_import(self.db, load_source(self.db, self.policy),
+                                                "MONITOR-FIXTURE", body, "en", citation=url)
+                self.assertIsNone(reason)
+                job = self.db.execute("SELECT job_id FROM evidence.extraction_jobs WHERE version_id=%s",
+                                      (version,)).fetchone()["job_id"]
+                monitor.register(self.db, load_source(self.db, self.policy), "MONITOR-FIXTURE")
+            text = body.decode()
+            self.assertEqual(manual_draft(self.dsn, job, json.dumps({"spans": [
+                {"start": 0, "end": len(text), "quote": text}]}).encode()), "done")
+            claim = self.db.execute("SELECT claim_id FROM evidence.extraction_candidates WHERE job_id=%s",
+                                    (job,)).fetchone()["claim_id"]
+            self.version = version
+            self.path = f"/internal/reviews/{claim}"
+            return claim, version
+
+        def publish():
+            self.decision(self.publication_policy(public_url=url))
+            current = self.current()
+            if current["requires_second"]:
+                self.decision(current, action="second_approve", token="second")
+            result = self.call("POST", "/internal/publications", "publisher",
+                               self.publish_body(self.current()), uuid4())
+            return result["public_id"], f"/v1/incidents/{result['public_id']}"
+
+        def due():
+            self.db.execute("UPDATE evidence.source_registry SET next_poll_at=now() WHERE source_id=%s", (self.policy,))
+            self.db.execute("""
+                UPDATE evidence.citation_monitors SET next_check_at=now()
+                WHERE document_id IN (SELECT document_id FROM evidence.documents WHERE source_id=%s)
+                """, (self.policy,))
+
+        def check(result, expected):
+            due()
+            with patch.object(monitor, "fetch_content", side_effect=result if isinstance(result, Exception) else None,
+                              return_value=result) as fetch:
+                self.assertEqual(monitor.work_once(self.dsn), expected)
+                fetch.assert_called_once_with(url, ["source.example"], {"text/plain"}, 4096)
+
+        claim, version = draft(first)
+        public_id, path = publish()
+        record = self.db.execute("""
+            SELECT r.valid_until,s.permission_expires_at FROM reader.records r CROSS JOIN evidence.source_registry s
+            WHERE r.public_id=%s AND s.source_id=%s
+            """, (public_id, self.policy)).fetchone()
+        self.assertEqual(record["valid_until"], record["permission_expires_at"])
+        check(first, "available")
+        with patch.object(monitor, "fetch_content") as fetch:
+            self.assertEqual(monitor.work_once(self.dsn), "idle")
+            fetch.assert_not_called()
+        self.call("GET", path, None)
+        check(corrected, "changed")
+        self.call("GET", path, None, status=410)
+        captured = self.db.execute("""
+            SELECT d.latest_version_id,v.content_sha256,o.screening
+            FROM evidence.documents d JOIN evidence.document_versions v ON v.version_id=d.latest_version_id
+            JOIN evidence.ingestion_observations o USING(version_id)
+            WHERE d.source_id=%s AND d.canonical_reference='MONITOR-FIXTURE'
+            """, (self.policy,)).fetchone()
+        self.assertNotEqual(captured["latest_version_id"], version)
+        self.assertEqual(captured["screening"], "pending")
+        self.assertIsNone(self.db.execute("SELECT 1 FROM evidence.document_version_content WHERE version_id=%s",
+                                          (captured["latest_version_id"],)).fetchone())
+        self.call("GET", "/internal/source-health", "worker", status=403)
+        self.call("GET", "/internal/source-health", None, status=401)
+        health = self.call("GET", "/internal/source-health?after="+self.policy[:-1])
+        row = next(item for item in health["items"] if item["source_id"] == self.policy)
+        self.assertEqual(row["owner"], "Synthetic editor")
+        self.assertGreaterEqual(row["unchecked_or_unhealthy_documents"], 1)
+        jobs = self.call("GET", f"/internal/source-followups?source_id={self.policy}", "admin")["items"]
+        changed = next(j for j in jobs if j["reason"] == "source_version_changed")
+        self.assertEqual(changed["owner"], "Synthetic editor")
+        links = self.call("GET", f"/internal/source-followups/{changed['job_id']}/claims")["items"]
+        self.assertIn({"claim_id": str(claim), "claim_revision": 1, "version_id": str(version),
+                       "latest_revision": 1}, links)
+        self.assertIn("evidence_unavailable", self.current()["blockers"])
+        self.assertEqual(ingest(self.dsn, Namespace(command="complete-followup", job_id=changed["job_id"])),
+                         "followup_completed")
+        self.assertNotIn(changed["job_id"], [j["job_id"] for j in self.call(
+            "GET", f"/internal/source-followups?source_id={self.policy}")["items"]])
+
+        second, new_version = draft(corrected)
+        self.assertEqual(new_version, captured["latest_version_id"])
+        _, corrected_path = publish()
+        check(IngestionError("source_unavailable"), "source_unavailable")
+        self.call("GET", corrected_path, None, status=410)
+        check(corrected, "available")
+        self.call("GET", corrected_path, None, status=410)
+        self.assertTrue(self.db.execute("""
+            SELECT citation_unavailable FROM evidence.documents WHERE latest_version_id=%s
+            """, (new_version,)).fetchone()["citation_unavailable"])
+        deletion = next(j for j in self.call(
+            "GET", f"/internal/source-followups?source_id={self.policy}")["items"] if j["reason"] == "citation_unavailable")
+        self.assertIn(str(second), [link["claim_id"] for link in self.call(
+            "GET", f"/internal/source-followups/{deletion['job_id']}/claims")["items"]])
+        check(IngestionError("source_access_denied"), "source_access_denied")
+        self.assertEqual(self.db.execute("SELECT state FROM evidence.source_registry WHERE source_id=%s",
+                                         (self.policy,)).fetchone()["state"], "paused")
+        ingest(self.dsn, Namespace(command="pause-source", source_id=self.policy, reason="permission_revoked"))
+        history = self.db.execute("""
+            SELECT settings->>'state' AS state,settings->>'pause_reason' AS reason,
+                settings->>'public_citation_allowed' AS citation FROM evidence.source_policy_history
+            WHERE source_id=%s ORDER BY generation
+            """, (self.policy,)).fetchall()
+        self.assertEqual(history[-1], {"state": "paused", "reason": "permission_revoked", "citation": "false"})
+        due()
+        with patch.object(monitor, "fetch_content") as fetch:
+            self.assertEqual(monitor.work_once(self.dsn), "idle")
+            fetch.assert_not_called()
 
     def test_publication_requires_safe_version_citation_and_second_review(self):
         for citation, unsafe, url in ((False, False, None), (True, True, None),

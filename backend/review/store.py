@@ -57,6 +57,9 @@ def candidate(db, claim_id):
           ON (e.claim_id,e.claim_revision) = (c.claim_id,c.revision)
         WHERE e.claim_id = ANY(%s) ORDER BY e.claim_id, e.span_id
         """, (ids,)).fetchall()
+    for link in evidence:
+        if link["permission_expires_at"] is None:
+            link.pop("permission_expires_at")
     models = db.execute("""
         SELECT DISTINCT ON (c.claim_id) c.claim_id,c.revision,r.job_id,r.extractor_version,r.prompt_version,r.schema_version,r.mode
         FROM evidence.extraction_candidates c JOIN evidence.extraction_runs r USING (job_id)

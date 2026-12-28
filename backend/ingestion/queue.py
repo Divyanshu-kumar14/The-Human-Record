@@ -6,12 +6,13 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from .feed import IngestionError, fetch_feed, parse_feed
-from .store import enqueue, load_source, max_payload, record_feed_items
+from .store import enqueue, expire_permissions, load_source, max_payload, pause_source, record_feed_items
 
 MAX_ATTEMPTS = 5
 
 
 def schedule(db) -> int:
+    expire_permissions(db)
     return db.execute("""
         WITH due AS (
             SELECT s.source_id, s.ingestion_generation FROM evidence.source_registry s
@@ -56,7 +57,8 @@ def lock_lease(db, job, *, extraction=False):
 
 
 def current_poll(source, job) -> bool:
-    return (source["state"] == "active" and source["connector_type"] == "rss" and source["feed_url"] is not None
+    return (source["state"] == "active" and source["permission_valid"]
+            and source["connector_type"] == "rss" and source["feed_url"] is not None
             and source["ingestion_generation"] == job["generation"])
 
 
@@ -139,6 +141,8 @@ def work_once(dsn: str) -> str:
                 finish(db, job, "pending", error.code, delay)
                 return "retry"
             record_health(db, source, error.code)
+            if error.code == "source_access_denied":
+                pause_source(db, source["source_id"], error.code)
             finish(db, job, "dead", error.code)
             return "dead"
 
@@ -148,7 +152,7 @@ def replay(db, job_id: int) -> bool:
     if job is None:
         return False
     source = load_source(db, job["source_id"])
-    if source["state"] != "active" or source["connector_type"] != "rss":
+    if source["state"] != "active" or not source["permission_valid"] or source["connector_type"] != "rss":
         return False
     return bool(db.execute("""
         UPDATE evidence.jobs j SET state = 'pending', attempt_count = 0, next_attempt_at = now(),

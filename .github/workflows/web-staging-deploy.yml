@@ -1,0 +1,81 @@
+name: Build web staging bundle
+
+on:
+  push:
+    branches: [feat/supabase-backend-auth]
+    paths:
+      - 'apps/tracker_flutter/**'
+      - 'contracts/**'
+      - 'deploy/web/**'
+      - '.github/workflows/web-staging-deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: web-staging-bundle-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  API_ORIGIN: https://the-human-record-api-gpsm.onrender.com
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/tracker_flutter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version-file: apps/tracker_flutter/pubspec.yaml
+          cache: true
+
+      - run: flutter pub get --enforce-lockfile
+      - run: dart format --output=none --set-exit-if-changed lib test
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub
+
+      - name: Build same-origin staging web bundle
+        run: |
+          flutter build web --release --no-pub --no-web-resources-cdn \
+            --dart-define=APP_ENV=staging \
+            --dart-define=API_ORIGIN="$API_ORIGIN"
+          cp ../../deploy/web/support.html build/web/
+          tar -C build/web -czf "$RUNNER_TEMP/flutter-web-staging.tar.gz" .
+          (cd "$RUNNER_TEMP" && sha256sum flutter-web-staging.tar.gz > flutter-web-staging.sha256)
+          cat "$RUNNER_TEMP/flutter-web-staging.sha256"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flutter-web-staging-bundle
+          path: |
+            ${{ runner.temp }}/flutter-web-staging.tar.gz
+            ${{ runner.temp }}/flutter-web-staging.sha256
+          if-no-files-found: error
+
+      - name: Publish release asset web-staging-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view web-staging-latest --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload web-staging-latest --clobber --repo "$GH_REPO" \
+              "$RUNNER_TEMP/flutter-web-staging.tar.gz" \
+              "$RUNNER_TEMP/flutter-web-staging.sha256"
+          else
+            gh release create web-staging-latest --prerelease --latest=false \
+              --repo "$GH_REPO" \
+              --target "$GITHUB_SHA" \
+              --title "Web staging bundle (latest)" \
+              --notes "Automated staging Flutter web bundle for $API_ORIGIN (commit $GITHUB_SHA)." \
+              "$RUNNER_TEMP/flutter-web-staging.tar.gz" \
+              "$RUNNER_TEMP/flutter-web-staging.sha256"
+          fi

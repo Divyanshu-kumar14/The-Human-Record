@@ -148,6 +148,12 @@ jobs:
         run: |
           flutter build web --release --no-pub --no-web-resources-cdn --dart-define=APP_ENV=staging
           cp ../../deploy/web/support.html build/web/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.target == 'web'
+        with:
+          name: flutter-web-staging-rehearsal
+          path: apps/tracker_flutter/build/web
+          if-no-files-found: error
       - name: Install HTTPS rehearsal tools
         if: matrix.target == 'web'
         working-directory: .
@@ -164,9 +170,3 @@ jobs:
           export T22_CHROME_BINARY=$(command -v google-chrome)
           test -n "$T22_CHROME_BINARY"
           bash deploy/web/test-staging.sh apps/tracker_flutter/build/web
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.target == 'web'
-        with:
-          name: flutter-web-staging-rehearsal
-          path: apps/tracker_flutter/build/web
-          if-no-files-found: error

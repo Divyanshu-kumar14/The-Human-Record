@@ -50,9 +50,7 @@ def main():
     password = os.environ.get('T22_BROWSER_PASSWORD', '')
     if bool(user) != bool(password):
         parser.error('Set both T22_BROWSER_USER and T22_BROWSER_PASSWORD for fixture admission')
-    authority = origin.netloc
-    if user:
-        authority = f'{quote(user, safe="")}:{quote(password, safe="")}@{authority}'
+    base = args.origin.rstrip('/')
 
     def request(method, path, data=None):
         body = json.dumps(data).encode() if data is not None else None
@@ -92,7 +90,9 @@ def main():
         wait_for(disclosure, lambda: execute(FIND_TEXT, disclosure, 'flt-semantics, [aria-label]'))
 
     def visit(path):
-        request('POST', prefix + '/url', {'url': f'https://{authority}{path}'})
+        request('POST', prefix + '/url', {'url': base + path})
+        if execute('return Boolean(new URL(document.baseURI).username)'):
+            raise SystemExit('Fixture credentials appeared in the app base URL')
         wait_for('accessibility entry', lambda: execute(
             "const button = document.querySelector('[aria-label=\"Enable accessibility\"]');"
             'if (button) { button.click(); return true; }'
@@ -100,6 +100,12 @@ def main():
         ))
 
     try:
+        if user:
+            # Seed Basic Auth on a static document so fetch receives a clean base URL.
+            credentials = f'{quote(user, safe="")}:{quote(password, safe="")}'
+            request('POST', prefix + '/url', {
+                'url': f'https://{credentials}@{origin.netloc}/support.html',
+            })
         visit('/methodology')
         show('/methodology', args.disclosure)
         correction = wait_for('Corrections navigation', lambda: execute(

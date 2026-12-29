@@ -53,3 +53,5 @@ T11 must recompute `candidate` and `approval_status` inside its publication tran
 Run the backend suite with a disposable PostgreSQL 17 database as documented in the [backend README](../README.md). Tests use synthetic data and an introspection response stub, with the actual restricted reviewer database grants. Live identity-provider validation and credential provisioning require a configured managed provider.
 
 T11 adds publication, emergency withdrawal and the read-only reader projection. See [publication setup](../publication/README.md) for separate reader credentials, editorial metadata, pause controls and reconciliation.
+
+See the [multilingual evidence rehearsal](translations.md) for qualified private review of Spanish and French fictional evidence pairs.

@@ -43,3 +43,6 @@ GRANT SELECT ON evidence.export_approvals TO human_record_review;
 GRANT UPDATE (rate_window, rate_count) ON evidence.export_approvals TO human_record_review;
 GRANT SELECT, INSERT ON evidence.restricted_exports TO human_record_review;
 GRANT UPDATE (revoked_at) ON evidence.restricted_exports TO human_record_review;
+GRANT SELECT ON evidence.current_translation_pairs, evidence.translation_qualifications,
+    evidence.translation_reviews TO human_record_review;
+GRANT INSERT ON evidence.translation_reviews TO human_record_review;

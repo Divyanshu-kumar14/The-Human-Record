@@ -239,6 +239,91 @@ class ReviewAPITests(unittest.TestCase):
         self.assertNotIn(self.token_prefix, json.dumps(audit))
         self.assertTrue(any(a["reason"] == "role_required" for a in audit))
 
+    def test_translation_review_requires_distinct_qualified_reviewers(self):
+        from argparse import Namespace
+
+        from backend.translation import stage
+
+        original_excerpt = "al menos dos personas"
+        translated_excerpt = "at least two people"
+        original_prefix = "Río Luna. "
+        translated_prefix = "Luna River. "
+        with self.db.transaction():
+            pair_id = stage(
+                self.db, self.policy, "synthetic-report", "es",
+                ("Ri\u0301o Luna. " + original_excerpt + ".").encode(),
+                (translated_prefix + translated_excerpt + ".").encode(),
+                (len(original_prefix), len(original_prefix + original_excerpt)),
+                (len(translated_prefix), len(translated_prefix + translated_excerpt)),
+                "Rio Luna", "none",
+            )
+        path = f"/internal/v1/translations/{pair_id}"
+        self.call("GET", path, None, status=401)
+        self.call("GET", path, status=403)
+        self.db.execute("""
+            INSERT INTO evidence.translation_qualifications (actor_id,source_language,grant_version,expires_at)
+            SELECT actor_id,'es',grant_version,now()+interval '1 hour'
+            FROM evidence.review_principals WHERE actor_id=ANY(%s)
+            """, ([self.roles[name] for name in ("first", "second", "worker")],))
+        self.call("GET", path, "worker", status=403)
+        detail = self.call("GET", path)
+        self.assertEqual((detail["source_language"], detail["target_language"]), ("es", "en"))
+        self.assertEqual(detail["transliteration"], "Rio Luna")
+        self.assertEqual(detail["original"]["text"], original_excerpt)
+        self.assertEqual(detail["translated"]["text"], translated_excerpt)
+        self.assertEqual(detail["original"]["start_offset"], len(original_prefix))
+        self.assertEqual(detail["translated"]["end_offset"], len(translated_prefix + translated_excerpt))
+        self.assertNotEqual(detail["original"]["version_id"], detail["translated"]["version_id"])
+        body = dict.fromkeys(("meaning", "qualifiers", "source_dependence", "comparability", "transliteration"), "pass")
+        body["reason"] = "faithful"
+        key = uuid4()
+        self.call("POST", path+"/review", body={**body, "extra": True}, key=key, status=422)
+        first = self.call("POST", path+"/review", body=body, key=key)
+        self.assertEqual(first["outcome"], "pass")
+        self.assertEqual(first, self.call("POST", path+"/review", body=body, key=key))
+        self.call("POST", path+"/review", body=body, key=uuid4(), status=409)
+        self.assertEqual(self.call("GET", path)["status"], "pending")
+        second = self.call("POST", path+"/review", "second", body, uuid4())
+        self.assertEqual(second["outcome"], "pass")
+        self.assertNotEqual(first["review_id"], second["review_id"])
+        self.assertEqual(self.call("GET", path)["status"], "evaluation_passed")
+        with self.db.transaction():
+            held = stage(self.db, self.policy, "synthetic-qualifier", "es", b"casi dos", b"two",
+                         (0, 8), (0, 3), None, "wording")
+        held_path = f"/internal/v1/translations/{held}"
+        outcome = self.call("POST", held_path+"/review", body={**body, "qualifiers": "uncertain",
+                                                             "reason": "insufficient_evidence"}, key=uuid4())
+        self.assertEqual(outcome["outcome"], "hold")
+        self.assertEqual(self.call("GET", held_path)["status"], "held")
+        for name in ("original", "translated"):
+            with self.subTest(span=name):
+                with self.assertRaises(psycopg.IntegrityError), self.db.transaction():
+                    self.db.execute("""
+                        INSERT INTO evidence.claim_evidence (claim_id,claim_revision,span_id,relationship)
+                        VALUES (%s,1,%s,'supports')
+                        """, (self.ref.claim_id, detail[name]["span_id"]))
+        self.db.execute("UPDATE evidence.review_principals SET expires_at=now()+interval '1 hour' WHERE actor_id=%s",
+                        (self.roles["second"],))
+        self.call("GET", path, "second", status=403)
+        self.assertNotEqual(self.call("GET", path)["status"], "evaluation_passed")
+        ingest(self.dsn, Namespace(command="pause-source", source_id=self.policy, reason="operator_pause"))
+        self.call("GET", path, status=403)
+        self.assertEqual(ingest(self.dsn, Namespace(command="purge-expired", source_id=self.policy)), 4)
+        self.assertIsNone(self.db.execute("SELECT 1 FROM evidence.translation_transliterations WHERE pair_id=%s",
+                                          (pair_id,)).fetchone())
+
+    def test_translation_staging_holds_unsupported_language_and_missing_span(self):
+        from backend.translation import stage
+
+        for language, bounds, reason in (("ar", (0, 4), "unsupported_language"),
+                                         ("es", (3, 3), "invalid_translation_span"),
+                                         ("es", (0, 999), "invalid_translation_span")):
+            with self.subTest(language=language, bounds=bounds):
+                with self.assertRaises(IngestionError) as failure, self.db.transaction():
+                    stage(self.db, self.policy, "synthetic-invalid", language, b"caso", b"case",
+                          bounds, (0, 4), None, "none")
+                self.assertEqual(failure.exception.code, reason)
+
     def test_stale_edit_second_review_and_revoked_grant(self):
         current = self.current()
         self.decision(current)
@@ -596,7 +681,8 @@ class ReviewAPITests(unittest.TestCase):
         self.call("GET", "/v1/incidents?span_id=secret", None, status=422)
         self.call("GET", "/v1/incidents?limit=500", None, status=422)
         self.call("GET", "/v1/incidents?limit=1&limit=2", None, status=422)
-        self.call("GET", "/v1/methodology", None)
+        methodology = self.call("GET", "/v1/methodology", None)
+        self.assertIn("English-only", methodology["coverage"])
         status, headers, _ = asyncio.run(request("GET", path, None, raw=True))
         self.assertEqual(status, 200)
         self.assertEqual(headers[b"cache-control"], b"no-store")
@@ -960,6 +1046,15 @@ class ReviewAPITests(unittest.TestCase):
 
         backup_dir = os.environ.get("DEMO_BACKUP_DIR")
         if backup_dir:
+            from backend.translation import stage
+
+            translation_pair = stage(self.db, self.policy, "restore-translation", "fr", b"deux", b"two",
+                                     (0, 4), (0, 3), "deux", "none")
+            self.db.execute("""
+                INSERT INTO evidence.translation_qualifications (actor_id,grant_version,source_language,expires_at)
+                SELECT actor_id,grant_version,'fr',now()+interval '1 hour'
+                FROM evidence.review_principals WHERE actor_id=%s
+                """, (self.roles["first"],))
             fixture_reference = self.db.execute("""
                 INSERT INTO evidence.corrections(retry_key,public_id,description,urgent)
                 VALUES (%s,%s,'Synthetic private restore probe',true) RETURNING reference
@@ -1020,6 +1115,17 @@ class ReviewAPITests(unittest.TestCase):
                     FROM evidence.restricted_exports e JOIN evidence.export_approvals a USING (approval_id)
                     WHERE e.export_id=%s AND a.approval_id=%s
                     """, (export_id, export_approval)).fetchone(), {"approval_revoked": True, "export_revoked": True})
+                self.assertIsNotNone(recovered.execute("""
+                    SELECT revoked_at FROM evidence.translation_qualifications WHERE actor_id=%s AND source_language='fr'
+                    """, (self.roles["first"],)).fetchone()["revoked_at"])
+                self.assertIsNone(recovered.execute("""
+                    SELECT 1 FROM evidence.translation_transliterations WHERE pair_id=%s
+                    """, (translation_pair,)).fetchone())
+                self.assertIsNone(recovered.execute("""
+                    SELECT 1 FROM evidence.translation_pairs t JOIN evidence.evidence_spans s
+                      ON s.span_id IN (t.original_span_id,t.translated_span_id)
+                    JOIN evidence.document_version_content p USING (version_id) WHERE t.pair_id=%s
+                    """, (translation_pair,)).fetchone())
                 self.assertTrue(recovered.execute("SELECT 1 FROM evidence.review_audit WHERE action='restore_quarantine'").fetchone())
                 self.assertEqual(recovered.execute("SELECT count(*) AS n FROM evidence.publication_outbox WHERE reconciled_at IS NULL AND action='withdraw'").fetchone()["n"], 2)
                 while reconcile(recovered):

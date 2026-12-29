@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app/app_config.dart';
@@ -6,7 +7,10 @@ import 'features/reader/reader_api.dart';
 import 'features/reader/reader_data.dart';
 import 'features/reader/reader_route.dart';
 
-void main() => runApp(const TrackerApp(config: buildConfig));
+void main() {
+  usePathUrlStrategy();
+  runApp(const TrackerApp(config: buildConfig));
+}
 
 class TrackerApp extends StatefulWidget {
   const TrackerApp({required this.config, this.load, this.source, super.key});

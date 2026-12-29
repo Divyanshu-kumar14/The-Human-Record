@@ -17,6 +17,10 @@ BEGIN
     IF to_regclass('evidence.corrections') IS NOT NULL THEN
         UPDATE evidence.corrections SET description = NULL;
     END IF;
+    IF to_regclass('evidence.export_approvals') IS NOT NULL THEN
+        UPDATE evidence.export_approvals SET revoked_at = clock_timestamp() WHERE revoked_at IS NULL;
+        UPDATE evidence.restricted_exports SET revoked_at = clock_timestamp() WHERE revoked_at IS NULL;
+    END IF;
 END;
 $$;
 UPDATE evidence.source_registry SET state = 'paused', pause_reason = 'restore_quarantine'

@@ -1,4 +1,5 @@
 import asyncio
+import csv
 import json
 import os
 import subprocess
@@ -9,6 +10,7 @@ from statistics import quantiles
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlencode
 from uuid import uuid4
 
 import psycopg
@@ -425,6 +427,141 @@ class ReviewAPITests(unittest.TestCase):
         self.assertEqual(result, self.call("GET", f"/internal/v1/receipts/{key}", "publisher"))
         return result, body
 
+    def export_fixture(self):
+        region = '=1+2,"district"'
+        self.call("POST", f"/internal/v1/claims/{self.ref.claim_id}/revisions", body=self.input(
+            self.current(), changes={"coarse_region": region, "event_start": "2024-06-15",
+                                     "event_end": "2024-06-15", "event_date_precision": "day"}), key=uuid4())
+        current = self.publication_policy()
+        self.decision(current)
+        current = self.current()
+        if current["requires_second"]:
+            self.decision(current, "second_approve", "second")
+        result = self.call("POST", "/internal/v1/publications", "publisher",
+                           self.publish_body(self.current()), uuid4())
+        query = urlencode({"region": region, "from": "2024-06-01", "to": "2024-06-30"})
+        return result, region, f"/internal/v1/exports?{query}"
+
+    def approve_export(self, region, token="publisher"):
+        approval_id = uuid4()
+        self.db.execute("""
+            INSERT INTO evidence.export_approvals (approval_id,actor_id,region,starts_on,ends_on,expires_at)
+            VALUES (%s,%s,%s,'2024-06-01','2024-06-30',clock_timestamp()+interval '30 minutes')
+            """, (approval_id, self.roles[token], region))
+        return approval_id
+
+    def test_restricted_export_authorization_formula_safe_columns_and_withdrawal(self):
+        self.db.execute("UPDATE evidence.review_principals SET roles='{administrator,publisher}' WHERE actor_id=%s",
+                        (self.roles["admin"],))
+        publication, region, endpoint = self.export_fixture()
+        self.call("POST", endpoint, None, status=401)
+        self.call("POST", endpoint, "publisher", status=403)
+        self.approve_export(region, "first")
+        self.call("POST", endpoint, "first", status=403)
+        self.approve_export(region, "admin")
+        approval = self.approve_export(region)
+        self.call("POST", endpoint + "&q=anything", "publisher", status=422)
+        self.call("POST", endpoint.replace("2024-06-01", "2024-05-31"), "publisher", status=403)
+
+        created = self.call("POST", endpoint, "publisher", status=201)
+        self.assertEqual(created["rows"], 1)
+        download = f"/internal/v1/exports/{created['export_id']}"
+        self.call("GET", download, "admin", status=404)
+        status, headers, body = asyncio.run(request("GET", download, "publisher", raw=True))
+        self.assertEqual(status, 200, body)
+        self.assertTrue(headers[b"content-type"].startswith(b"text/csv"))
+        self.assertTrue(headers[b"content-disposition"].startswith(b"attachment;"))
+        self.assertEqual(headers[b"cache-control"], b"no-store")
+        csv_rows = csv.DictReader(body.decode("utf-8").splitlines())
+        rows = list(csv_rows)
+        self.assertEqual(csv_rows.fieldnames, [
+            "export_schema_version", "methodology_version", "public_id", "revision", "region",
+            "event_start", "event_end", "event_precision", "harm_types", "support_labels", "contention_labels",
+        ])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["export_schema_version"], "1")
+        self.assertEqual(rows[0]["public_id"], publication["public_id"])
+        self.assertEqual(rows[0]["revision"], str(publication["revision"]))
+        self.assertEqual(rows[0]["methodology_version"], created["methodology_version"])
+        self.assertEqual(rows[0]["region"], "'" + region)
+        self.assertEqual(rows[0]["event_start"], "2024-06-15")
+        self.assertNotIn(str(approval).encode(), body)
+        self.assertNotIn(str(self.ref.claim_id).encode(), body)
+        self.assertNotIn(b"Reviewed synthetic report", body)
+
+        public_id = publication["public_id"]
+        self.call("POST", f"/internal/v1/publications/{public_id}/withdraw", "admin",
+                  {"expected_revision": publication["revision"], "reason": "safety"}, uuid4())
+        self.call("GET", download, "publisher", status=410)
+        self.call("POST", endpoint, "publisher", status=404)
+
+    def test_restricted_export_rate_limit_and_manual_revocation(self):
+        _, region, endpoint = self.export_fixture()
+        self.approve_export(region)
+        created = self.call("POST", endpoint, "publisher", status=201)
+        download = f"/internal/v1/exports/{created['export_id']}"
+        for _ in range(4):
+            status, _, body = asyncio.run(request("GET", download, "publisher", raw=True))
+            self.assertEqual(status, 200, body)
+        status, headers, body = asyncio.run(request("GET", download, "publisher", raw=True))
+        self.assertEqual(status, 429, body)
+        self.assertGreater(int(headers[b"retry-after"]), 0)
+        status, _, body = asyncio.run(request("DELETE", download, "publisher", raw=True))
+        self.assertEqual((status, body), (204, b""))
+        self.call("GET", download, "publisher", status=410)
+
+    def test_restricted_export_fences_revisions_and_rejects_overfull_scope(self):
+        publication, region, endpoint = self.export_fixture()
+        approval = self.approve_export(region)
+        created = self.call("POST", endpoint, "publisher", status=201)
+        public_id = publication["public_id"]
+        with self.db.transaction():
+            self.db.execute("""
+                INSERT INTO reader.snapshots (public_id,revision,payload)
+                SELECT public_id,revision+1,jsonb_set(payload,'{revision}',to_jsonb(revision+1))
+                FROM reader.snapshots WHERE public_id=%s AND revision=%s
+                """, (public_id, publication["revision"]))
+            self.db.execute("UPDATE reader.records SET revision=revision+1 WHERE public_id=%s", (public_id,))
+        self.call("GET", f"/internal/v1/exports/{created['export_id']}", "publisher", status=410)
+        current = self.call("POST", endpoint, "publisher", status=201)
+
+        # Populate exactly one row beyond the disclosure limit with sanitized projection fixtures.
+        self.db.execute("""
+            WITH clones AS (
+                INSERT INTO reader.records(public_id,revision,valid_until)
+                SELECT 'r_' || lpad(n::text,16,'0'), r.revision, r.valid_until
+                FROM reader.records r CROSS JOIN generate_series(1,20) n WHERE r.public_id=%s
+                RETURNING public_id,revision
+            )
+            INSERT INTO reader.snapshots (public_id,revision,payload)
+            SELECT c.public_id,c.revision,jsonb_set(s.payload,'{summary,id}',to_jsonb(c.public_id))
+            FROM clones c JOIN reader.snapshots s ON s.public_id=%s AND s.revision=c.revision
+            """, (public_id, public_id))
+        self.call("POST", endpoint, "publisher", status=409)
+        self.db.execute("UPDATE evidence.export_approvals SET revoked_at=clock_timestamp() WHERE approval_id=%s",
+                        (approval,))
+        self.call("GET", f"/internal/v1/exports/{current['export_id']}", "publisher", status=410)
+
+    def test_restricted_export_download_fences_concurrent_withdrawal(self):
+        from backend.publication import exports
+        from backend.publication.store import withdraw
+
+        publication, region, endpoint = self.export_fixture()
+        self.approve_export(region)
+        created = self.call("POST", endpoint, "publisher", status=201)
+        download = f"/internal/v1/exports/{created['export_id']}"
+        read_methodology = exports.current_methodology
+
+        def withdraw_before_fence(db):
+            # The download already holds a serializable snapshot from its authorization query.
+            with psycopg.connect(self.dsn, row_factory=dict_row) as writer:
+                withdraw(writer, publication["public_id"], publication["revision"])
+            return read_methodology(db)
+
+        with patch.object(exports, "current_methodology", side_effect=withdraw_before_fence):
+            self.call("GET", download, "publisher", status=409)
+        self.call("GET", download, "publisher", status=410)
+
     def test_publish_projection_roles_receipt_and_withdrawal_despite_pause(self):
         current = self.publication_policy(public_url="https://example.org/reviewed-report")
         body = self.publish_body(current)
@@ -827,6 +964,14 @@ class ReviewAPITests(unittest.TestCase):
                 INSERT INTO evidence.corrections(retry_key,public_id,description,urgent)
                 VALUES (%s,%s,'Synthetic private restore probe',true) RETURNING reference
                 """, (uuid4(), corrected["public_id"])).fetchone()["reference"]
+            export_approval = self.approve_export("Synthetic restore region")
+            export_id = uuid4()
+            self.db.execute("""
+                INSERT INTO evidence.restricted_exports
+                    (export_id,approval_id,methodology_version,record_revisions,generated_at,expires_at)
+                SELECT %s,%s,payload->>'version',%s,now(),now()+interval '15 minutes'
+                FROM reader.methodology
+                """, (export_id, export_approval, Jsonb({corrected["public_id"]: corrected["revision"]})))
             archive = Path(backup_dir) / "before-withdrawal.gpg"
             started = time.monotonic()
             subprocess.run(["backend/operations/backup.sh", str(archive),
@@ -869,6 +1014,12 @@ class ReviewAPITests(unittest.TestCase):
                 self.assertEqual(recovered.execute("SELECT count(*) AS n FROM evidence.review_principals WHERE cardinality(roles)>0").fetchone()["n"], 0)
                 self.assertIsNone(recovered.execute("SELECT description FROM evidence.corrections WHERE reference=%s",
                                                    (fixture_reference,)).fetchone()["description"])
+                self.assertEqual(recovered.execute("""
+                    SELECT a.revoked_at IS NOT NULL AS approval_revoked,
+                           e.revoked_at IS NOT NULL AS export_revoked
+                    FROM evidence.restricted_exports e JOIN evidence.export_approvals a USING (approval_id)
+                    WHERE e.export_id=%s AND a.approval_id=%s
+                    """, (export_id, export_approval)).fetchone(), {"approval_revoked": True, "export_revoked": True})
                 self.assertTrue(recovered.execute("SELECT 1 FROM evidence.review_audit WHERE action='restore_quarantine'").fetchone())
                 self.assertEqual(recovered.execute("SELECT count(*) AS n FROM evidence.publication_outbox WHERE reconciled_at IS NULL AND action='withdraw'").fetchone()["n"], 2)
                 while reconcile(recovered):

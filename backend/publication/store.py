@@ -142,8 +142,8 @@ def inspect(db, current):
 
 
 def publish(db, body, actor):
-    # A write also fences concurrent source mutations when the transaction started before them.
-    db.execute("SELECT generation FROM evidence.publication_control FOR UPDATE")
+    # Change the row version so an export with an older snapshot fails to lock the fence.
+    db.execute("UPDATE evidence.publication_control SET generation=generation")
     current = store.candidate(db, body.claim_id)
     store.check_version(current, body.revision, body.input_hash, body.preview_hash)
     result, binding = inspect(db, current)
@@ -192,7 +192,7 @@ def publish(db, body, actor):
 
 
 def withdraw(db, public_id, expected_revision):
-    db.execute("SELECT generation FROM evidence.publication_control FOR UPDATE")
+    db.execute("UPDATE evidence.publication_control SET generation=generation")
     row = db.execute("SELECT revision,withdrawn FROM reader.records WHERE public_id=%s FOR UPDATE", (public_id,)).fetchone()
     if row is None or row["revision"] != expected_revision:
         raise ReviewConflict("publication_inputs_changed")

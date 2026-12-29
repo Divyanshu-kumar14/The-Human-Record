@@ -157,6 +157,8 @@ class IncidentContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final summary = detail.summary;
     final citationLabels = {
       for (final citation in detail.citations) citation.id: citation.label,
@@ -171,23 +173,31 @@ class IncidentContent extends StatelessWidget {
       children: [
         Text(
           '${summary.region ?? 'Area unknown'} · ${periodLabel(summary.eventPeriod)}',
+          style: theme.textTheme.labelLarge?.copyWith(color: colors.primary),
         ),
-        const SizedBox(height: 8),
-        Text(detail.description),
+        const SizedBox(height: 12),
+        Text(detail.description, style: theme.textTheme.bodyLarge),
         _heading(context, 'What sources report'),
         for (final account in detail.accounts)
-          Card(
-            margin: const EdgeInsets.only(bottom: 8),
+          Card.outlined(
+            color: colors.surface,
+            margin: const EdgeInsets.only(bottom: 12),
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     harmLabel(account.harmType),
-                    style: Theme.of(context).textTheme.titleMedium,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: colors.primary,
+                    ),
                   ),
-                  Text(quantityLabel(account.reported)),
+                  const SizedBox(height: 4),
+                  Text(
+                    quantityLabel(account.reported),
+                    style: theme.textTheme.titleLarge,
+                  ),
                   if (account.reported.qualifier case final qualifier?)
                     Text(qualifier),
                   Text(

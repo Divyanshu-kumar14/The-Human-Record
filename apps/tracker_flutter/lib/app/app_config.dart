@@ -38,6 +38,7 @@ final buildConfig = const AppConfig._build(
   apiOriginOverride: String.fromEnvironment('API_ORIGIN'),
   androidAppLinkHost: String.fromEnvironment('ANDROID_APP_LINK_HOST'),
   iosAppLinkHost: String.fromEnvironment('IOS_APP_LINK_HOST'),
+  useDemoFixture: bool.fromEnvironment('USE_DEMO_FIXTURE'),
 )._validated();
 
 final class AppConfig {
@@ -46,6 +47,7 @@ final class AppConfig {
     this._apiOriginOverride = '',
     this.androidAppLinkHost = '',
     this.iosAppLinkHost = '',
+    this.useDemoFixture = false,
   }) {
     _validated();
   }
@@ -56,11 +58,16 @@ final class AppConfig {
     required String apiOriginOverride,
     required this.androidAppLinkHost,
     required this.iosAppLinkHost,
+    this.useDemoFixture = false,
   }) : assert(
          environment == 'demo' ||
              environment == 'staging' ||
              environment == 'production',
          'APP_ENV must be demo, staging, or production.',
+       ),
+       assert(
+         !useDemoFixture || environment == 'demo',
+         'USE_DEMO_FIXTURE is allowed only when APP_ENV=demo.',
        ),
        assert(
          (apiOriginOverride != _demoOrigin || environment == 'demo') &&
@@ -79,6 +86,7 @@ final class AppConfig {
   final String environment;
   final String androidAppLinkHost;
   final String iosAppLinkHost;
+  final bool useDemoFixture;
   final String _apiOriginOverride;
 
   AppConfig _validated() {
@@ -86,6 +94,11 @@ final class AppConfig {
         environment != 'staging' &&
         environment != 'production') {
       throw ArgumentError('APP_ENV must be demo, staging, or production.');
+    }
+    if (useDemoFixture && environment != 'demo') {
+      throw ArgumentError(
+        'USE_DEMO_FIXTURE is allowed only when APP_ENV=demo.',
+      );
     }
     if (!_isApprovedOverride(environment, _apiOriginOverride)) {
       throw ArgumentError('API_ORIGIN is not approved for APP_ENV.');

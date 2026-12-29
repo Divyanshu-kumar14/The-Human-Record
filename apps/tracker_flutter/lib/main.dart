@@ -9,7 +9,12 @@ import 'features/reader/reader_route.dart';
 
 void main() {
   usePathUrlStrategy();
-  runApp(TrackerApp(config: buildConfig));
+  runApp(
+    TrackerApp(
+      config: buildConfig,
+      load: buildConfig.useDemoFixture ? loadDemoReader : null,
+    ),
+  );
 }
 
 class TrackerApp extends StatefulWidget {

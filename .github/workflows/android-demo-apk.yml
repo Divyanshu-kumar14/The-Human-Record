@@ -1,0 +1,91 @@
+name: Build Android offline demo APK
+
+on:
+  push:
+    branches: [feat/supabase-backend-auth]
+    paths:
+      - '.github/workflows/android-demo-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-demo-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ANDROID_APP_LINK_HOST: app-links.invalid
+
+jobs:
+  build-demo-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/tracker_flutter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version-file: apps/tracker_flutter/pubspec.yaml
+          cache: true
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21.0.13+2'
+          cache: gradle
+          cache-dependency-path: |
+            apps/tracker_flutter/android/**/*.gradle.kts
+            apps/tracker_flutter/android/gradle/wrapper/gradle-wrapper.properties
+
+      - run: flutter pub get --enforce-lockfile
+      - run: dart format --output=none --set-exit-if-changed lib test
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub
+
+      - name: Build arm64-v8a offline demo APK with ephemeral key
+        env:
+          ANDROID_KEY_ALIAS: ephemeral-demo-test
+        run: |
+          umask 077
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/ephemeral-demo-test.p12"
+          pw="$(openssl rand -hex 24)"
+          export ANDROID_STORE_PASSWORD="$pw"
+          export ANDROID_KEY_PASSWORD="$pw"
+          trap 'rm -f "$ANDROID_KEYSTORE"' EXIT
+
+          keytool -genkeypair -noprompt \
+            -keystore "$ANDROID_KEYSTORE" -storetype PKCS12 \
+            -storepass:env ANDROID_STORE_PASSWORD \
+            -keypass:env ANDROID_KEY_PASSWORD \
+            -alias "$ANDROID_KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 7 \
+            -dname 'CN=The Human Record Offline Demo'
+
+          flutter build apk --release --no-pub \
+            --target-platform android-arm64 \
+            --dart-define=APP_ENV=demo \
+            --dart-define=USE_DEMO_FIXTURE=true \
+            --dart-define="ANDROID_APP_LINK_HOST=$ANDROID_APP_LINK_HOST"
+
+          python3 -E android/verify-candidate-manifest.py "$ANDROID_APP_LINK_HOST"
+
+          apk="build/app/outputs/flutter-apk/app-release.apk"
+          out="$RUNNER_TEMP/android-demo-apk"
+          mkdir -p "$out"
+          cp "$apk" "$out/the-human-record-demo-arm64.apk"
+          (cd "$out" && sha256sum the-human-record-demo-arm64.apk > SHA256SUMS)
+          ls -lh "$out"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-demo-test-apk
+          path: ${{ runner.temp }}/android-demo-apk
+          if-no-files-found: error
+          retention-days: 7

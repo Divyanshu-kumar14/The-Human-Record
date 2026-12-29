@@ -84,4 +84,19 @@ void main() {
       );
     }
   });
+
+  test('permits offline demo fixture only in demo builds', () {
+    expect(
+      AppConfig(environment: 'demo', useDemoFixture: true).useDemoFixture,
+      isTrue,
+    );
+    expect(
+      () => AppConfig(environment: 'staging', useDemoFixture: true),
+      throwsArgumentError,
+    );
+    expect(
+      () => AppConfig(environment: 'production', useDemoFixture: true),
+      throwsArgumentError,
+    );
+  });
 }

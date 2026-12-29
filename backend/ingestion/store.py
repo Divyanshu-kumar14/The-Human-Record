@@ -47,6 +47,9 @@ def require_active(source):
 
 
 def pause_source(db, source_id, reason):
+    if reason == "source_access_denied":
+        db.execute("SELECT evidence.pause_source_access_denied(%s)", (source_id,))
+        return
     db.execute("""
         UPDATE evidence.source_registry SET state='paused', pause_reason=%(reason)s,
             approved_by=CASE WHEN %(revoked)s THEN NULL ELSE approved_by END,
@@ -59,10 +62,8 @@ def pause_source(db, source_id, reason):
 
 
 def expire_permissions(db):
-    return db.execute("""
-        UPDATE evidence.source_registry SET state='paused', pause_reason='permission_expired'
-        WHERE state='active' AND permission_expires_at <= clock_timestamp()
-        """).rowcount
+    row = db.execute("SELECT evidence.expire_source_permissions() AS affected").fetchone()
+    return row["affected"] if isinstance(row, dict) else row[0]
 
 
 def max_payload(source) -> int:

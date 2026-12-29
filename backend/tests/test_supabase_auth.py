@@ -375,6 +375,7 @@ class SupabaseDatabaseIntegrationTests(unittest.TestCase):
             db.execute(Path("backend/review/grants.sql").read_text(), prepare=False)
             db.execute(Path("backend/publication/grants.sql").read_text(), prepare=False)
             db.execute(Path("backend/extraction/grants.sql").read_text(), prepare=False)
+            db.execute(Path("backend/ingestion/grants.sql").read_text(), prepare=False)
             db.execute(Path("backend/operations/correction-grants.sql").read_text(), prepare=False)
             db.execute("""
                 CREATE OR REPLACE FUNCTION evidence.supabase_session_active(p_user_id uuid, p_session_id uuid)
@@ -591,6 +592,34 @@ class SupabaseDatabaseIntegrationTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as ctx:
                 session._rate_limit("login_ip", "203.0.113.5", 10, 300)
             self.assertEqual(ctx.exception.status_code, 429)
+
+    def test_ingestion_role_least_privilege(self):
+        from backend.ingestion import monitor, queue, store
+
+        ing_dsn = self.dsn + "?options=-crole%3Dhuman_record_ingestion"
+        with psycopg.connect(ing_dsn, row_factory=dict_row) as ing:
+            self.assertIsInstance(store.expire_permissions(ing), int)
+            self.assertIsInstance(queue.schedule(ing), int)
+            store.pause_source(ing, "nonexistent-source", "source_access_denied")
+            for stmt in (
+                "UPDATE evidence.source_registry SET state = 'active' WHERE source_id = 'x'",
+                "SELECT 1 FROM reader.records",
+                "SELECT 1 FROM evidence.review_principals",
+                "SELECT 1 FROM evidence.review_sessions",
+                "SELECT 1 FROM evidence.extraction_jobs",
+            ):
+                with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                    with ing.transaction():
+                        ing.execute(stmt)
+        self.assertEqual(queue.work_once(ing_dsn), "idle")
+        self.assertEqual(monitor.work_once(ing_dsn), "idle")
+        # Worker CLI must fail closed without INGESTION_DATABASE_URL even when DATABASE_URL is set.
+        from backend import ingest
+        with patch.dict(os.environ, {"DATABASE_URL": self.dsn, "INGESTION_DATABASE_URL": ""}), \
+             patch("sys.argv", ["ingest", "source-list"]):
+            with self.assertRaises(SystemExit) as ctx:
+                ingest.main()
+            self.assertIn("INGESTION_DATABASE_URL", str(ctx.exception))
 
 
 if __name__ == "__main__":

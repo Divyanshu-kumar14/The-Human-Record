@@ -238,11 +238,18 @@ def execute(dsn: str, args):
         return f"{args.version_id} screened"
 
 
+WORKER_COMMANDS = frozenset({
+    "run-loop", "schedule", "work-once", "monitor-once",
+    "source-list", "list-dead", "gdelt-discover", "hdx-sync",
+})
+
+
 def main():
     args = parser().parse_args()
-    dsn = os.environ.get("DATABASE_URL")
+    variable = "INGESTION_DATABASE_URL" if args.command in WORKER_COMMANDS else "DATABASE_URL"
+    dsn = os.environ.get(variable)
     if not dsn:
-        raise SystemExit("DATABASE_URL must name the ingestion database")
+        raise SystemExit(f"{variable} must name the ingestion database")
     try:
         outcome = execute(dsn, args)
     except IngestionError as error:

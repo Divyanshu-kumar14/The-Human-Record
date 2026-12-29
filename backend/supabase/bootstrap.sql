@@ -33,7 +33,8 @@ BEGIN
         'human_record_review',
         'human_record_reader',
         'human_record_extractor',
-        'human_record_intake'
+        'human_record_intake',
+        'human_record_ingestion'
     ] LOOP
         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = grp) THEN
             EXECUTE format('CREATE ROLE %I NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', grp);
@@ -52,7 +53,8 @@ BEGIN
         ('thr_review_login', 'human_record_review'),
         ('thr_reader_login', 'human_record_reader'),
         ('thr_extractor_login', 'human_record_extractor'),
-        ('thr_intake_login', 'human_record_intake')
+        ('thr_intake_login', 'human_record_intake'),
+        ('thr_ingestion_login', 'human_record_ingestion')
     ) AS v(login_role, group_role) LOOP
         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = pair.login_role) THEN
             EXECUTE format(

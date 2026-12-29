@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from backend.ingestion import feed, monitor, queue, store
 from backend.migrate import migrate
@@ -85,6 +86,56 @@ class IngestionTests(unittest.TestCase):
         return self.db.execute("""
             SELECT * FROM evidence.jobs WHERE source_id = %s AND kind = %s ORDER BY job_id
             """, (self.source_id, kind)).fetchall()
+
+    def test_reporting_window_gates_capture_and_withholds_changed_citations(self):
+        scope = {
+            "id": "additional-conflict-2025-q3", "language": "en", "enabled": True,
+            "starts_on": "2025-07-01", "ends_on": "2025-09-30", "sources": [self.source_id],
+            "regions": {"Reporting area": {"aliases": ["Fixture area"], "minimum_count": 5}},
+            "approval_ref": "synthetic-test-approval",
+        }
+
+        def configure(approved):
+            policy = f"{self.source_id}-{approved}"
+            self.db.execute("""
+                INSERT INTO evidence.policy_versions (version,rules,effective_on,reason,approved_by,approved_at)
+                VALUES (%s,%s,'2000-01-01','Synthetic scope',%s,CASE WHEN %s THEN now() END)
+                """, (policy, Jsonb({"reporting_window": scope}), "Test owner" if approved else None, approved))
+            self.db.execute("""
+                UPDATE evidence.source_registry SET connector_type='manual',policy_version=%s,
+                    public_citation_allowed=true,permission_expires_at=now()+interval '1 day'
+                WHERE source_id=%s
+                """, (policy, self.source_id))
+            return store.load_source(self.db, self.source_id)
+
+        body = b"10 civilians were injured."
+        draft = configure(False)
+        with self.assertRaisesRegex(feed.IngestionError, "reporting_window_unapproved"):
+            store.manual_import(self.db, draft, "draft", body, "en", date(2025, 7, 1))
+        source = configure(True)
+        for reference, language, published_on in (
+            ("undated", "en", None), ("early", "en", date(2025, 6, 30)), ("non-english", "fr", date(2025, 7, 1)),
+        ):
+            with self.subTest(reference=reference):
+                with self.assertRaisesRegex(feed.IngestionError, "reporting_window_outside_scope"):
+                    store.manual_import(self.db, source, reference, body, language, published_on)
+        version, reason = store.manual_import(self.db, source, "approved", body, "en", date(2025, 9, 30),
+                                              citation="https://source.example/report")
+        self.assertIsNone(reason)
+        self.assertEqual([job["version_id"] for job in self.jobs("extract_version")], [version])
+        stored = self.db.execute("SELECT canonical_reference FROM evidence.documents WHERE source_id=%s",
+                                 (self.source_id,)).fetchall()
+        self.assertEqual(stored, [{"canonical_reference": "approved"}])
+
+        monitor.register(self.db, source, "approved")
+        self.db.commit()
+        with patch.object(monitor, "fetch_content", return_value=b"20 civilians were injured."):
+            self.assertEqual(monitor.work_once(self.dsn), "changed")
+        captured = self.db.execute("""
+            SELECT v.version_id,d.citation_unavailable FROM evidence.document_versions v
+            JOIN evidence.documents d USING(document_id) WHERE d.source_id=%s
+            """, (self.source_id,)).fetchall()
+        self.assertEqual(captured, [{"version_id": version, "citation_unavailable": True}])
 
     def test_manual_replay_change_quarantine_and_permission_loss(self):
         source = store.load_source(self.db, self.source_id)

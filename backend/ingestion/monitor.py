@@ -108,7 +108,7 @@ def work_once(dsn):
         db.execute("""
             UPDATE evidence.citation_monitors SET outcome=%s,checked_at=clock_timestamp() WHERE document_id=%s
             """, (outcome, watch["document_id"]))
-        if outcome == "changed":
+        if outcome == "changed" and source["reporting_window"] is None:
             candidate = Candidate(watch["canonical_reference"], body, digest, None, "en", "plain-text-1")
             version, _, reason = capture(db, source, candidate)
             if reason is None:

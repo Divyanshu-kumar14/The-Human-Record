@@ -6,6 +6,8 @@ from hashlib import sha256
 
 from contracts.generate_reader import SCHEMAS
 
+from backend.reporting_window import ReportingWindow
+
 
 def safe_text(value, limit):
     return (isinstance(value, str) and 0 < len(value.strip()) <= limit and len(value) <= limit
@@ -33,6 +35,22 @@ def project_claim(claim, preview, evidence, rules, attributions, attribution_lin
         return value is None or (safe_text(value, limit) and value in allowed)
 
     region = preview["place"] or claim["coarse_region"]
+    window_inputs = [row.get("reporting_window_policy") for row in evidence]
+    if "reporting_window" in rules or any(window_inputs):
+        config_window = rules.get("reporting_window")
+        try:
+            window = ReportingWindow.parse(config_window)
+        except ValueError:
+            return None, "reporting_window_policy_required"
+        if not window.enabled or not evidence or any(
+            policy is None or not policy["approved"] or policy["config"] != config_window
+            or row["source_id"] not in window.source_ids or not window.contains(row["published_on"])
+            for row, policy in zip(evidence, window_inputs, strict=True)
+        ):
+            return None, "reporting_window_policy_required"
+        region, blocker = window.public_region(claim, preview["place"], claim["coarse_region"])
+        if blocker:
+            return None, blocker
     if not approved(region, 80) or not all(approved(claim[k], 240) for k in
                                           ("qualifier", "population_detail", "scope_detail", "event_date_note")):
         return None, "public_text_not_approved"

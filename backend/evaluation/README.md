@@ -1,5 +1,7 @@
 # Extraction evaluation
 
+The [reporting-window review](../operations/reporting-window.md) runs a separate fictional corpus through the evaluator and records the coverage comparison and disclosure review.
+
 The corpus contains 100 hand-labeled English documents about fictional places, sources and events. It has 50 development and 50 held-out documents. Related copies, source revisions and incident families stay in one split. Use development cases for tuning. Keep the held-out cases separate and refresh the evaluation set before using previously inspected cases to make a new release decision. A second annotator still needs to review the labels before a public pilot.
 
 Each document records eligibility, origin, ambiguity, scope, date precision or cutoff, revision type and expected baseline hold. Eligible claims carry exact zero-based Unicode code-point offsets with exclusive ends and independently annotated harm, population, numeric meaning, qualifier, scope and dates. An eligible claim can be an extraction miss when its wording or document context forces a safe hold. Ineligible documents include no-claim cases, simulated privacy markers and unsafe or unresolved context.

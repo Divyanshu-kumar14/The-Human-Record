@@ -1,0 +1,106 @@
+{
+  "id": "fictional-2025-q3",
+  "language": "en",
+  "starts_on": "2025-07-01",
+  "ends_on": "2025-09-30",
+  "enabled": false,
+  "sources": [
+    "fixture-lantern-bulletin",
+    "fixture-echo-register",
+    "fixture-compass-ledger"
+  ],
+  "regions": {
+    "Silverbank Region": {
+      "aliases": [
+        "Larkspur Reach",
+        "Cinderfen District"
+      ],
+      "minimum_count": 5
+    },
+    "Verdant Narrows Region": {
+      "aliases": [
+        "Fernwake District"
+      ],
+      "minimum_count": 8
+    }
+  },
+  "documents": {
+    "h80": {
+      "source_id": "fixture-lantern-bulletin",
+      "origin_id": "fictional-origin-lantern",
+      "source_language": "en",
+      "published_on": "2025-07-13",
+      "region": "Larkspur Reach"
+    },
+    "h81": {
+      "source_id": "fixture-echo-register",
+      "origin_id": "fictional-origin-lantern",
+      "source_language": "en",
+      "published_on": "2025-07-14",
+      "region": "Cinderfen District"
+    },
+    "h82": {
+      "source_id": "fixture-compass-ledger",
+      "origin_id": "fictional-origin-compass",
+      "source_language": "en",
+      "published_on": "2025-07-17",
+      "region": "Cinderfen District"
+    },
+    "h83": {
+      "source_id": "fixture-lantern-bulletin",
+      "origin_id": "fictional-origin-lantern",
+      "source_language": "en",
+      "published_on": "2025-08-04",
+      "region": "Glassreed Enclave"
+    },
+    "h84": {
+      "source_id": "fixture-compass-ledger",
+      "origin_id": "fictional-origin-compass",
+      "source_language": "en",
+      "published_on": "2025-08-20",
+      "region": "Larkspur Reach"
+    },
+    "h85": {
+      "source_id": "fixture-lantern-bulletin",
+      "origin_id": "fictional-origin-lantern",
+      "source_language": "en",
+      "published_on": "2025-08-24",
+      "region": "Fernwake District"
+    },
+    "h86": {
+      "source_id": "fixture-compass-ledger",
+      "origin_id": "fictional-origin-compass",
+      "source_language": "en",
+      "published_on": "2025-09-06",
+      "region": "Fernwake District"
+    },
+    "h87": {
+      "source_id": "fixture-lantern-bulletin",
+      "origin_id": "fictional-origin-lantern",
+      "source_language": "en",
+      "published_on": "2025-09-09",
+      "region": "Larkspur Reach"
+    },
+    "h88": {
+      "source_id": "fixture-compass-ledger",
+      "origin_id": "fictional-origin-compass",
+      "source_language": "en",
+      "published_on": "2025-09-12",
+      "region": "Larkspur Reach"
+    },
+    "h89": {
+      "source_id": "fixture-echo-register",
+      "origin_id": "fictional-origin-echo",
+      "source_language": "en",
+      "published_on": "2025-09-19",
+      "region": "Cinderfen District"
+    },
+    "h90": {
+      "source_id": "fixture-compass-ledger",
+      "origin_id": "fictional-origin-compass",
+      "source_language": "en",
+      "published_on": "2025-09-29",
+      "region": "Fernwake District"
+    }
+  }
+}

@@ -5,7 +5,7 @@ import os
 import subprocess
 import time
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from statistics import quantiles
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -387,7 +387,8 @@ class ReviewAPITests(unittest.TestCase):
             self.assertEqual(asyncio.run(request("GET", "/internal/v1/review-session", None, extra_headers=browser))[0], 401)
 
 
-    def publication_policy(self, *, citation=True, unsafe=False, public_url=None):
+    def publication_policy(self, *, citation=True, unsafe=False, public_url=None,
+                           reporting_window=None, approved_region=None):
         current = self.current()
         claim = current["claim"]
         version = "pub-" + uuid4().hex
@@ -398,12 +399,18 @@ class ReviewAPITests(unittest.TestCase):
         if public_url is not None:
             metadata["public_url"] = public_url
         config = {"enabled": True, "approved_text": [claim[k] for k in (
-            "coarse_region", "qualifier", "population_detail", "scope_detail", "event_date_note") if claim[k]],
+            "qualifier", "population_detail", "scope_detail", "event_date_note") if claim[k]],
             "citations": {str(self.version): metadata} if citation else {}}
+        region = approved_region or claim["coarse_region"]
+        if region:
+            config["approved_text"].append(region)
+        rules = {"publication": config}
+        if reporting_window is not None:
+            rules["reporting_window"] = reporting_window
         self.db.execute("""
             INSERT INTO evidence.policy_versions(version,rules,effective_on,reason,approved_by,approved_at)
             VALUES (%s,%s,'2000-01-01','Synthetic publication policy','test',now())
-            """, (version, Jsonb({"publication": config})))
+            """, (version, Jsonb(rules)))
         generation = self.db.execute("SELECT generation FROM evidence.review_policy").fetchone()["generation"]
         self.call("POST", "/internal/v1/review-policy", "admin", {
             "version": version, "expected_generation": str(generation), "reason": "policy_change"}, uuid4())
@@ -647,6 +654,58 @@ class ReviewAPITests(unittest.TestCase):
             self.assertEqual(reconcile(worker), 0)
         with patch.dict(os.environ, {"READER_DATABASE_URL": ""}):
             self.assertEqual(self.call("GET", f"/v1/incidents/{public_id}", None, status=503)["code"], "unavailable")
+
+    def test_reporting_window_requires_matching_policy_and_publishes_neutral_region(self):
+        corpus = Path("backend/evaluation/corpus/reporting_window")
+        document = next(doc for doc in load_split("held_out", corpus)[0] if doc["scope"] == "aggregate")
+        region = "Approved reporting area"
+        source_label = "Fernwake District"
+        scope = {
+            "id": "additional-conflict-2025-q3", "language": "en", "enabled": True,
+            "starts_on": "2025-07-01", "ends_on": "2025-09-30", "sources": [self.policy],
+            "regions": {region: {"aliases": [source_label, "Competing district label"], "minimum_count": 5}},
+            "approval_ref": "synthetic-test-approval",
+        }
+        source_policy = "scope-" + uuid4().hex
+        with self.db.transaction():
+            self.db.execute("""
+                INSERT INTO evidence.policy_versions(version,rules,effective_on,reason,approved_by,approved_at)
+                VALUES (%s,%s,'2000-01-01','Synthetic scope','test',now())
+                """, (source_policy, Jsonb({"reporting_window": scope})))
+            self.db.execute("""
+                UPDATE evidence.source_registry SET connector_type='manual',policy_version=%s,
+                    allowed_content_types=ARRAY['text/plain'],max_bytes=4096,
+                    approved_by='test',reviewed_at=now(),permission_reference='Synthetic only'
+                WHERE source_id=%s
+                """, (source_policy, self.policy))
+            self.version, reason = manual_import(self.db, load_source(self.db, self.policy), document["id"],
+                                                 document["text"].encode(), "en", date(2025, 9, 26))
+            self.assertIsNone(reason)
+            self.ref, _ = insert_account(self.db, source_policy, document, place=source_label, version_id=self.version)
+        self.path = f"/internal/v1/reviews/{self.ref.claim_id}"
+
+        blocked = self.publication_policy()
+        self.assertIn("reporting_window_policy_required", blocked["publication_detail"]["blockers"])
+        self.call("POST", "/internal/v1/publications", "publisher", self.publish_body(blocked), uuid4(), 409)
+        self.assertIsNone(self.db.execute("SELECT 1 FROM evidence.publication_subjects WHERE subject_id=%s",
+                                          (self.ref.claim_id,)).fetchone())
+
+        current = self.publication_policy(reporting_window=scope, approved_region=region)
+        self.decision(current)
+        ready = self.current()
+        self.assertEqual(ready["publication_detail"]["blockers"], [])
+        result = self.call("POST", "/internal/v1/publications", "publisher", self.publish_body(ready), uuid4())
+        public_id = result["public_id"]
+        self.addCleanup(self.call, "POST", f"/internal/v1/publications/{public_id}/withdraw", "admin",
+                        {"expected_revision": 1, "reason": "safety"}, uuid4())
+        detail = self.call("GET", f"/v1/incidents/{public_id}", None)
+        self.assertEqual(detail["summary"]["region"], region)
+        self.assertNotIn(source_label, json.dumps(detail))
+        coverage = self.call("GET", "/v1/methodology", None)["coverage"]
+        self.assertIn(scope["starts_on"], coverage)
+        self.assertIn(scope["ends_on"], coverage)
+        self.assertIn("may differ from earlier windows", coverage)
+        self.assertIn("do not measure changes in harm", coverage)
 
     def test_monitored_source_change_deletion_and_permission_revocation(self):
         from argparse import Namespace

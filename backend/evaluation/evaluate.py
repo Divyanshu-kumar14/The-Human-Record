@@ -35,8 +35,8 @@ def labeled_claims(entries):
     return Counter((entry["start"], entry["end"], canonical(entry["claim"])) for entry in entries)
 
 
-def load_split(split):
-    payload = (CORPUS / f"{split}.jsonl").read_bytes()
+def load_split(split, corpus_dir=CORPUS):
+    payload = (corpus_dir / f"{split}.jsonl").read_bytes()
     documents = [json.loads(line) for line in payload.splitlines()]
     seen = set()
     for doc in documents:

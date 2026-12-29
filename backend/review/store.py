@@ -52,7 +52,13 @@ def candidate(db, claim_id):
         """, (incident["incident_id"],)).fetchall() if incident else []
     ids = sorted({claim_id, *(m["claim_id"] for m in members)})
     evidence = db.execute("""
-        SELECT e.*,v.published_on FROM evidence.review_evidence e JOIN evidence.document_versions v USING (version_id)
+        SELECT e.*,v.published_on,
+            CASE WHEN p.rules ? 'reporting_window' THEN jsonb_build_object(
+                'config', p.rules->'reporting_window',
+                'approved', p.approved_at IS NOT NULL AND p.effective_on <= current_date
+            ) END AS reporting_window_policy
+        FROM evidence.review_evidence e JOIN evidence.document_versions v USING (version_id)
+        JOIN evidence.policy_versions p ON p.version = e.source_policy
         JOIN evidence.latest_claim_revisions c
           ON (e.claim_id,e.claim_revision) = (c.claim_id,c.revision)
         WHERE e.claim_id = ANY(%s) ORDER BY e.claim_id, e.span_id
@@ -60,6 +66,8 @@ def candidate(db, claim_id):
     for link in evidence:
         if link["permission_expires_at"] is None:
             link.pop("permission_expires_at")
+        if link["reporting_window_policy"] is None:
+            link.pop("reporting_window_policy")
     models = db.execute("""
         SELECT DISTINCT ON (c.claim_id) c.claim_id,c.revision,r.job_id,r.extractor_version,r.prompt_version,r.schema_version,r.mode
         FROM evidence.extraction_candidates c JOIN evidence.extraction_runs r USING (job_id)

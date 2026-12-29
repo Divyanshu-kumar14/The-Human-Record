@@ -58,6 +58,7 @@ def lock_lease(db, job, *, extraction=False):
 
 def current_poll(source, job) -> bool:
     return (source["state"] == "active" and source["permission_valid"]
+            and source["reporting_window_approved"]
             and source["connector_type"] == "rss" and source["feed_url"] is not None
             and source["ingestion_generation"] == job["generation"])
 

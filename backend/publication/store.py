@@ -9,12 +9,14 @@ from psycopg.types.json import Jsonb
 from contracts.generate_reader import SCHEMAS, verify, verify_period, verify_quantity
 
 from backend.matching.store import ReviewConflict
+from backend.reporting_window import ReportingWindow
 from backend.review import store
 
 
-def methodology(version):
+def methodology(version, window=None):
     return {
-        "version": version, "coverage": "Coverage is limited to explicitly reviewed and published records.",
+        "version": version,
+        "coverage": window.coverage() if window else "Coverage is limited to explicitly reviewed and published records.",
         "inclusion": "Published accounts require current evidence, editorial review and publication approval.",
         "independence": "Support reflects reviewed evidence origins; repeated reports are not independent corroboration.",
         "limitations": "Reported quantities may be incomplete, uncertain or disputed. They are not cumulative totals.",
@@ -24,13 +26,22 @@ def methodology(version):
 
 def set_methodology(db, version):
     row = db.execute("SELECT rules FROM evidence.policy_versions WHERE version=%s", (version,)).fetchone()
-    config = row["rules"].get("publication") if row else None
+    rules = row["rules"] if row else {}
+    config = rules.get("publication")
     if (isinstance(config, dict) and config.get("enabled") is True
             and re.fullmatch(r"[a-zA-Z0-9_.-]{1,40}", version)):
+        window = None
+        if "reporting_window" in rules:
+            try:
+                window = ReportingWindow.parse(rules["reporting_window"])
+            except ValueError:
+                return
+            if not window.enabled:
+                return
         db.execute("""
             INSERT INTO reader.methodology(payload) VALUES (%s)
             ON CONFLICT(singleton) DO UPDATE SET payload=excluded.payload
-            """, (Jsonb(methodology(version)),))
+            """, (Jsonb(methodology(version, window)),))
 
 
 def inspect(db, current):

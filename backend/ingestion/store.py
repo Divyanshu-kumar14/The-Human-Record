@@ -3,6 +3,7 @@ import unicodedata
 from datetime import date
 from hashlib import sha256
 
+from backend.reporting_window import ReportingWindow
 from .feed import MAX_BYTES, Candidate, IngestionError, approved_url
 
 NORMALIZATION_VERSION = "plain-nfc-1"
@@ -11,17 +12,33 @@ SAFE_REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 
 def load_source(db, source_id: str):
     source = db.execute("""
-        SELECT *, (permission_expires_at IS NULL OR permission_expires_at > clock_timestamp()) AS permission_valid
-        FROM evidence.source_registry WHERE source_id = %s FOR UPDATE
+        SELECT s.*, (s.permission_expires_at IS NULL OR s.permission_expires_at > clock_timestamp()) AS permission_valid,
+            p.rules ? 'reporting_window' AS window_scoped, p.rules->'reporting_window' AS window_config,
+            (p.approved_at IS NOT NULL AND p.effective_on<=current_date) AS window_policy_approved
+        FROM evidence.source_registry s JOIN evidence.policy_versions p ON p.version=s.policy_version
+        WHERE s.source_id = %s FOR UPDATE OF s
         """, (source_id,)).fetchone()
     if source is None:
         raise IngestionError("source_unknown")
+    source["reporting_window"] = None
+    source["reporting_window_approved"] = not source.pop("window_scoped")
+    config = source.pop("window_config")
+    policy_approved = source.pop("window_policy_approved")
+    if not source["reporting_window_approved"]:
+        try:
+            window = ReportingWindow.parse(config)
+        except ValueError:
+            return source
+        source["reporting_window"] = window
+        source["reporting_window_approved"] = policy_approved and window.enabled and source_id in window.source_ids
     return source
 
 
 def require_active(source):
     if source["state"] != "active" or not source["permission_valid"]:
         raise IngestionError("source_inactive")
+    if not source["reporting_window_approved"]:
+        raise IngestionError("reporting_window_unapproved")
 
 
 def pause_source(db, source_id, reason):
@@ -75,6 +92,9 @@ def enqueue(db, kind, source, key, version_id=None, reason=None):
 
 def capture(db, source, candidate: Candidate):
     require_active(source)
+    window = source["reporting_window"]
+    if window is not None and (candidate.language != "en" or not window.contains(candidate.published_on)):
+        raise IngestionError("reporting_window_outside_scope")
     if not SAFE_REFERENCE.fullmatch(candidate.reference):
         raise IngestionError("reference_disallowed")
     if len(candidate.body) > max_payload(source):
@@ -137,6 +157,8 @@ def capture(db, source, candidate: Candidate):
 
 def approve_text(db, source, version_id, body: bytes, language: str, citation: str | None = None):
     require_active(source)
+    if source["reporting_window"] is not None and language != "en":
+        raise IngestionError("reporting_window_outside_scope")
     if len(body) > max_payload(source):
         raise IngestionError("body_too_large")
     allow_extraction(db, source, version_id, normalize(body, language), citation)
@@ -151,7 +173,7 @@ def allow_extraction(db, source, version_id, text: str, citation: str | None):
         citation, _ = approved_url(citation, source["approved_hosts"])
     generation = source["ingestion_generation"]
     observation = db.execute("""
-        SELECT o.screening, v.normalized_sha256, v.normalization_version, v.document_id,
+        SELECT o.screening, v.normalized_sha256, v.normalization_version, v.document_id, v.published_on,
                (p.normalized_text IS NOT NULL AND o.screened_at > now() - make_interval(days => %s)) AS retained
         FROM evidence.ingestion_observations o
         JOIN evidence.document_versions v USING (version_id)
@@ -161,6 +183,9 @@ def allow_extraction(db, source, version_id, text: str, citation: str | None):
         """, (source["retention_days"], version_id, generation, source["source_id"])).fetchone()
     if observation is None or observation["screening"] == "blocked":
         raise IngestionError("screening_unavailable")
+    window = source["reporting_window"]
+    if window is not None and not window.contains(observation["published_on"]):
+        raise IngestionError("reporting_window_outside_scope")
     if (observation["normalization_version"] != NORMALIZATION_VERSION
             or observation["normalized_sha256"] != sha256(text.encode()).digest()):
         raise IngestionError("review_text_mismatch")
@@ -204,7 +229,11 @@ def manual_import(db, source, reference: str, body: bytes, language: str,
 
 
 def record_feed_items(db, source, items):
+    window = source["reporting_window"]
     for item in items:
+        if window is not None and (item.language != "en" or not window.contains(item.published_on)):
+            mark_citation_unavailable(db, source, item.reference, missing_ok=True)
+            continue
         version_id, _, reason = capture(db, source, item)
         if reason is None:
             generation = source["ingestion_generation"]
@@ -218,13 +247,13 @@ def extraction_text(db, job_id: int, *, manual: bool = False):
     return row
 
 
-def mark_citation_unavailable(db, source, reference: str):
+def mark_citation_unavailable(db, source, reference: str, *, missing_ok=False):
     document = db.execute("""
         UPDATE evidence.documents SET citation_unavailable = true, ingestion_revision = ingestion_revision + 1
         WHERE source_id = %s AND canonical_reference = %s AND NOT citation_unavailable
         RETURNING document_id, latest_version_id, ingestion_revision
         """, (source["source_id"], reference)).fetchone()
-    if document is None and not db.execute("""
+    if document is None and not missing_ok and not db.execute("""
         SELECT 1 FROM evidence.documents WHERE source_id = %s AND canonical_reference = %s
         """, (source["source_id"], reference)).fetchone():
         raise IngestionError("reference_unknown")

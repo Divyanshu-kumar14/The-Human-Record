@@ -1,9 +1,11 @@
 """Fail-closed token verification for Supabase Auth (JWKS + live check) and RFC 7662 introspection."""
 
 import json
+import logging
 import os
 import threading
 import time
+import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.client import HTTPException as HTTPClientError
@@ -14,6 +16,8 @@ from uuid import UUID
 
 import jwt
 from fastapi import HTTPException
+
+_log = logging.getLogger("uvicorn.error")
 
 _ALLOWED_ALGS = ("ES256", "RS256", "EdDSA")
 _MAX_ACCESS_TTL = 900
@@ -75,26 +79,54 @@ def supabase_config() -> tuple[str, str, str, str]:
     return base_url, api_key, issuer.rstrip("/"), audience
 
 
+def _decode_body(raw: bytes, encoding: str, max_bytes: int) -> bytes:
+    enc = encoding.strip().lower()
+    if enc in ("", "identity"):
+        return raw
+    if enc == "gzip":
+        dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        out = dec.decompress(raw, max_bytes + 1)
+        if len(out) > max_bytes or not dec.eof:
+            raise ValueError("response_too_large")
+        return out
+    raise ValueError(f"unsupported_encoding:{enc}")
+
+
 def _read_json(request: Request, *, timeout: int = 5, max_bytes: int = _MAX_RESPONSE_BYTES) -> tuple[int, dict]:
+    safe_path = urlsplit(request.full_url).path
+    status = None
+    enc = ""
+    raw_len = None
     try:
         with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
+            status = response.status
+            enc = response.headers.get("Content-Encoding", "")
             raw = response.read(max_bytes + 1)
-            if len(raw) > max_bytes:
+            raw_len = len(raw)
+            if raw_len > max_bytes:
                 raise ValueError("response_too_large")
             if not raw:
-                return response.status, {}
-            data = json.loads(raw)
+                return status, {}
+            decoded = _decode_body(raw, enc, max_bytes)
+            data = json.loads(decoded)
             if not isinstance(data, dict):
                 raise ValueError("invalid_json_root")
-            return response.status, data
+            return status, data
     except HTTPError as exc:
         try:
             raw = exc.read(max_bytes + 1)
-            data = json.loads(raw) if raw and len(raw) <= max_bytes else {}
+            if not raw or len(raw) > max_bytes:
+                return exc.code, {}
+            decoded = _decode_body(raw, exc.headers.get("Content-Encoding", ""), max_bytes)
+            data = json.loads(decoded)
             return exc.code, data if isinstance(data, dict) else {}
-        except (ValueError, OSError):
+        except (ValueError, OSError, zlib.error):
             return exc.code, {}
-    except (URLError, OSError, ValueError, HTTPClientError):
+    except (URLError, OSError, ValueError, HTTPClientError, zlib.error) as exc:
+        _log.warning(
+            "auth_upstream_error method=%s path=%s status=%s enc=%s bytes=%s exc=%s",
+            request.get_method(), safe_path, status, enc or "identity", raw_len, type(exc).__name__,
+        )
         raise HTTPException(503, "authentication_unavailable") from None
 
 
@@ -104,7 +136,7 @@ def supabase_auth_request(method: str, path: str, *, body: dict | None = None,
     if not path.startswith("/auth/v1/") or ".." in path or "\\" in path:
         raise HTTPException(503, "authentication_unavailable")
     base_url, api_key, _, _ = supabase_config()
-    headers = {"apikey": api_key, "Accept": "application/json"}
+    headers = {"apikey": api_key, "Accept": "application/json", "Accept-Encoding": "identity"}
     data = None
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"

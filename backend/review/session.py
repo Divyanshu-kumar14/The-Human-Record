@@ -387,7 +387,7 @@ def _mfa_form(csrf_token: str, *, action: str, title: str, prompt: str,
 
 
 def _safe_qr_data_uri(raw_qr: object) -> str | None:
-    if not isinstance(raw_qr, str) or not raw_qr or len(raw_qr) > 262144:
+    if not isinstance(raw_qr, str) or not raw_qr or len(raw_qr) > 524288:
         return None
     if raw_qr.startswith("data:image/svg+xml;"):
         return raw_qr
@@ -600,7 +600,7 @@ async def login(request: Request):
         body={"factor_type": "totp", "friendly_name": "The Human Record"},
         token=access_token,
         timeout=10,
-        max_bytes=262144,
+        max_bytes=524288,
     )
     factor_id = enroll_data.get("id") if enroll_status in (200, 201) else None
     totp_info = enroll_data.get("totp") if isinstance(enroll_data.get("totp"), dict) else {}

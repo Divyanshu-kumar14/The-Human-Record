@@ -389,10 +389,21 @@ def _mfa_form(csrf_token: str, *, action: str, title: str, prompt: str,
 def _safe_qr_data_uri(raw_qr: object) -> str | None:
     if not isinstance(raw_qr, str) or not raw_qr or len(raw_qr) > 524288:
         return None
-    if raw_qr.startswith("data:image/svg+xml;"):
-        return raw_qr
-    if raw_qr.lstrip().startswith("<svg"):
-        encoded = base64.b64encode(raw_qr.encode("utf-8")).decode("ascii")
+    stripped = raw_qr.lstrip()
+    if stripped.startswith("data:image/svg+xml;base64,"):
+        return stripped
+    if stripped.startswith("data:image/svg+xml;"):
+        _, sep, payload = stripped.partition(",")
+        if not sep or not payload:
+            return None
+        from urllib.parse import unquote
+        svg = unquote(payload) if "%3C" in payload or "%3c" in payload else payload
+        if "<svg" not in svg.lower():
+            return None
+        encoded = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+        return f"data:image/svg+xml;base64,{encoded}"
+    if stripped.startswith("<svg") or (stripped.startswith("<?xml") and "<svg" in stripped.lower()):
+        encoded = base64.b64encode(stripped.encode("utf-8")).decode("ascii")
         return f"data:image/svg+xml;base64,{encoded}"
     return None
 

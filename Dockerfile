@@ -28,7 +28,7 @@ COPY backend/evaluation ./backend/evaluation
 
 # Optional pinned same-origin Flutter web bundle (pass --build-arg WEB_BUNDLE_SHA256= to skip for worker builds).
 ARG WEB_BUNDLE_URL=https://github.com/Divyanshu-kumar14/The-Human-Record/releases/download/web-staging-latest/flutter-web-staging.tar.gz
-ARG WEB_BUNDLE_SHA256=8ad2a11ff4f435878d3a2fa60f4a5f93492b4485558b590619c43060318060e5
+ARG WEB_BUNDLE_SHA256=62aa8b2e21d2a5fc862d7dec4a18d283cf9e6e78cfeb675da67d5645b2edbdb8
 RUN if [ -n "$WEB_BUNDLE_SHA256" ]; then \
         mkdir -p /app/web \
         && curl -fsSL --retry 3 -o /tmp/flutter-web.tar.gz "$WEB_BUNDLE_URL" \

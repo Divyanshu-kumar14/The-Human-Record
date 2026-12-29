@@ -146,11 +146,15 @@ def methodology(request: Request):
         if not row:
             return error(503, "unavailable")
         payload = row["payload"]
-        payload["coverage"] = (
-            "Published coverage is English-only and limited to explicitly reviewed records. "
-            "Spanish and French translations are in fictional evaluation. Any language expansion will disclose "
-            "the change in sources, places and reporting periods."
-        )
+        if payload.get("coverage") == "Coverage is limited to explicitly reviewed and published records.":
+            payload = {
+                **payload,
+                "coverage": (
+                    "Published coverage is English-only and limited to explicitly reviewed records. "
+                    "Spanish and French translations are in fictional evaluation. Any language expansion will disclose "
+                    "the change in sources, places and reporting periods."
+                ),
+            }
         verify(SCHEMAS["Methodology"], payload, "reader methodology")
         return payload
     return read(fetch)

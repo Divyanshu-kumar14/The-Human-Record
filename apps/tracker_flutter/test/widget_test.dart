@@ -127,11 +127,20 @@ void main() {
     _size(tester, const Size(1200, 800));
     await _start(tester);
     await tester.pumpAndSettle();
+    final indexTop = tester.getTopLeft(find.text('Public records')).dy;
+    final headerBottom = tester.getBottomLeft(find.byType(AppBar)).dy;
+    expect(indexTop - headerBottom, inInclusiveRange(0, 32));
+    expect(find.text('Select a record'), findsOneWidget);
+    expect(
+      find.image(const AssetImage('assets/branding/record-dove.webp')),
+      findsOneWidget,
+    );
     await tester.tap(find.text(_disagreement));
     await tester.pumpAndSettle();
     expect(find.byType(NavigationRail), findsOneWidget);
     expect(find.text('Public records'), findsOneWidget);
     expect(find.text('What sources report'), findsOneWidget);
+    expect(find.text('Select a record'), findsNothing);
 
     await tester.ensureVisible(find.text('Sources and versions'));
     await tester.pumpAndSettle();

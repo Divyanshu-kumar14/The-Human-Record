@@ -41,6 +41,42 @@ def _estimate_microusd(input_tokens: int | None, output_tokens: int | None,
     return max(0, round(total))
 
 
+def _reconcile_offsets(doc_text: str, encoded: bytes) -> bytes:
+    """Resolve exact unique substring offsets when the model miscounts indices.
+
+    Never alters quotes, never fuzzes or casefolds, and leaves ambiguous (>1) or
+    absent (0) matches untouched so downstream validation rejects them strictly.
+    """
+    try:
+        payload = json.loads(encoded)
+    except (ValueError, UnicodeError):
+        return encoded
+    spans = payload.get("spans") if isinstance(payload, dict) else None
+    if not isinstance(spans, list):
+        return encoded
+    changed = False
+    for span in spans:
+        if not isinstance(span, dict):
+            continue
+        start, end, quote = span.get("start"), span.get("end"), span.get("quote")
+        if not isinstance(quote, str) or not quote:
+            continue
+        if type(start) is int and type(end) is int and 0 <= start < end <= len(doc_text) and doc_text[start:end] == quote:
+            continue
+        first = doc_text.find(quote)
+        if first == -1:
+            continue
+        if doc_text.find(quote, first + 1) != -1:
+            continue
+        span["start"] = first
+        span["end"] = first + len(quote)
+        changed = True
+    if not changed:
+        return encoded
+    reconciled = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return reconciled if len(reconciled) <= MAX_RESPONSE_BYTES else encoded
+
+
 @dataclass(frozen=True)
 class GeminiProvider:
     model: str = _DEFAULT_MODEL
@@ -125,6 +161,7 @@ class GeminiProvider:
         encoded = text.encode("utf-8")
         if len(encoded) > MAX_RESPONSE_BYTES:
             raise IngestionError("provider_output_limit", retryable=True)
+        encoded = _reconcile_offsets(doc_text, encoded)
 
         return ExtractorResult(
             raw=encoded,

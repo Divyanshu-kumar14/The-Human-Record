@@ -218,6 +218,28 @@ class GeminiProviderAndEndToEndChainTests(unittest.TestCase):
             with self.assertRaisesRegex(feed.IngestionError, "gemini_api_key_missing"):
                 gemini.GeminiProvider()(req_payload)
 
+    def test_gemini_reconciles_unique_verbatim_offsets_and_rejects_bad_or_ambiguous(self):
+        doc = "Intro. On 2026-05-02, 5 civilians were injured. Outro."
+        expected_start = doc.index("On 2026-05-02")
+        expected_quote = "On 2026-05-02, 5 civilians were injured."
+        # Unique verbatim quote with wrong offsets resolves deterministically.
+        wrong = json.dumps({"spans": [{"start": 0, "end": 10, "quote": expected_quote}]}).encode("utf-8")
+        fixed = validation.decode_response(gemini._reconcile_offsets(doc, wrong))
+        self.assertEqual(fixed[0]["start"], expected_start)
+        self.assertEqual(fixed[0]["end"], expected_start + len(expected_quote))
+        self.assertEqual(len(validation.validate(doc, fixed)), 1)
+
+        # Hallucinated/altered quote is untouched and still rejected strictly.
+        hallucinated = json.dumps({"spans": [{"start": 0, "end": 10, "quote": "On 2026-05-02, 99 civilians were injured."}]}).encode("utf-8")
+        with self.assertRaisesRegex(feed.IngestionError, "span_mismatch"):
+            validation.validate(doc, validation.decode_response(gemini._reconcile_offsets(doc, hallucinated)))
+
+        # Ambiguous (>1 exact match) quote is untouched and rejected strictly.
+        repeated = f"{expected_quote} {expected_quote}"
+        ambiguous = json.dumps({"spans": [{"start": 1, "end": 5, "quote": expected_quote}]}).encode("utf-8")
+        with self.assertRaisesRegex(feed.IngestionError, "span_mismatch"):
+            validation.validate(repeated, validation.decode_response(gemini._reconcile_offsets(repeated, ambiguous)))
+
     def test_readiness_endpoint_fails_closed_without_leaking_details(self):
         async def call_ready():
             messages = []

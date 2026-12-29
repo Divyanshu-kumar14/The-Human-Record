@@ -19,7 +19,7 @@ void main() {
       for (final other in origins.keys.where((key) => key != entry.key)) {
         expect(
           () => AppConfig(environment: other, apiOriginOverride: entry.value),
-          throwsAssertionError,
+          throwsArgumentError,
           reason: '${entry.key} origin in $other',
         );
       }
@@ -34,23 +34,54 @@ void main() {
       );
       expect(
         () => AppConfig(environment: 'staging', apiOriginOverride: origin),
-        throwsAssertionError,
+        throwsArgumentError,
       );
       expect(
         () => AppConfig(environment: 'production', apiOriginOverride: origin),
-        throwsAssertionError,
+        throwsArgumentError,
       );
     }
   });
 
   test('rejects environment typos and origin variations', () {
-    expect(() => AppConfig(environment: 'prod'), throwsAssertionError);
+    expect(() => AppConfig(environment: 'prod'), throwsArgumentError);
     expect(
       () => AppConfig(
         environment: 'demo',
         apiOriginOverride: '${origins['demo']}/v1',
       ),
-      throwsAssertionError,
+      throwsArgumentError,
     );
+    expect(
+      () => AppConfig(
+        environment: 'production',
+        apiOriginOverride: 'http://the-human-record.onrender.com',
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      () => AppConfig(
+        environment: 'production',
+        apiOriginOverride: 'https://user:pass@the-human-record.onrender.com',
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      () => AppConfig(
+        environment: 'production',
+        apiOriginOverride: 'https://the-human-record.onrender.com/',
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test('accepts provider-generated HTTPS origins without custom domain', () {
+    const host = 'https://the-human-record.onrender.com';
+    for (final env in origins.keys) {
+      expect(
+        AppConfig(environment: env, apiOriginOverride: host).apiOrigin,
+        host,
+      );
+    }
   });
 }

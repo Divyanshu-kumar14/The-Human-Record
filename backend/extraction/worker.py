@@ -7,7 +7,7 @@ from psycopg.rows import dict_row
 from ..ingestion.feed import IngestionError
 from ..ingestion.queue import finish, lock_lease
 from ..ingestion.store import extraction_text
-from .provider import request_payload
+from .provider import ExtractorResult, request_payload
 from .store import cache_key, cached_spans, put_cache, save_run
 from .validation import check_context, decode_response
 
@@ -35,10 +35,20 @@ def model_input(db, job_id):
     source = db.execute("SELECT * FROM evidence.model_extraction_input(%s)", (job_id,)).fetchone()
     if source is None:
         raise IngestionError("model_input_disallowed")
+    lang_row = db.execute(
+        "SELECT language FROM evidence.document_versions WHERE version_id = %s",
+        (source["version_id"],),
+    ).fetchone()
+    source["language"] = lang_row["language"] if lang_row else "en"
     return source
 
 
-def provider_limit(db, cost: int, daily_budget: int) -> tuple[str | None, int]:
+def _is_english(language: str) -> bool:
+    code = (language or "en").lower()
+    return code == "en" or code.startswith("en-")
+
+
+def provider_limit(db, cost: int, daily_budget: int, *, rpm_limit: int = 10) -> tuple[str | None, int]:
     circuit = db.execute("""
         SELECT CASE WHEN count(*) FILTER (WHERE outcome IS DISTINCT FROM 'ok' AND outcome IS DISTINCT FROM 'skipped') = 3
             THEN ceil(extract(epoch FROM max(started_at) + interval '2 minutes' - clock_timestamp()))::int
@@ -47,6 +57,14 @@ def provider_limit(db, cost: int, daily_budget: int) -> tuple[str | None, int]:
         """).fetchone()
     if circuit["delay"] > 0:
         return "circuit_open", circuit["delay"]
+    if rpm_limit > 0:
+        rate = db.execute("""
+            SELECT count(*) AS recent,
+                coalesce(ceil(extract(epoch FROM min(started_at) + interval '60 seconds' - clock_timestamp()))::int, 60) AS delay
+            FROM evidence.extraction_attempts WHERE started_at >= clock_timestamp() - interval '60 seconds'
+            """).fetchone()
+        if rate["recent"] >= rpm_limit:
+            return "rate_limited", max(1, rate["delay"])
     spend = db.execute("""
         SELECT coalesce(sum(reserved_microusd), 0) AS reserved,
             ceil(extract(epoch FROM date_trunc('day', now(), 'UTC') + interval '24 hours' - now()))::int AS delay
@@ -57,8 +75,11 @@ def provider_limit(db, cost: int, daily_budget: int) -> tuple[str | None, int]:
     return None, 0
 
 
-def work_once(dsn: str, provider, *, extractor: str, attempt_cost: int, daily_budget: int) -> str:
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", extractor) or not 0 < attempt_cost <= min(daily_budget, 2**31 - 1):
+def work_once(dsn: str, provider, *, extractor: str, attempt_cost: int, daily_budget: int,
+              rpm_limit: int = 10) -> str:
+    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", extractor)
+            or not 0 < attempt_cost <= min(daily_budget, 2**31 - 1)
+            or not 0 <= rpm_limit <= 1000):
         raise IngestionError("invalid_model_configuration")
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as db:
         # Keep the spend reservation and provider probe single-flight across processes.
@@ -77,6 +98,10 @@ def work_once(dsn: str, provider, *, extractor: str, attempt_cost: int, daily_bu
                 lock_lease(db, job, extraction=True)
                 source = model_input(db, job_id)
                 text = source["normalized_text"]
+                if not _is_english(source["language"]):
+                    save_run(db, job_id, source, extractor, "model", [], hold="translation_required")
+                    finish(db, job, "done", "translation_required", extraction=True)
+                    return "held"
                 try:
                     check_context(text)
                     if sha256(text.encode()).digest() != source["normalized_sha256"]:
@@ -92,7 +117,7 @@ def work_once(dsn: str, provider, *, extractor: str, attempt_cost: int, daily_bu
                     hold = save_run(db, job_id, source, extractor, "cache", spans)
                     finish(db, job, "done", hold, extraction=True)
                     return "held" if hold else "done"
-                deferred, delay = provider_limit(db, attempt_cost, daily_budget)
+                deferred, delay = provider_limit(db, attempt_cost, daily_budget, rpm_limit=rpm_limit)
                 if deferred:
                     db.execute("UPDATE evidence.extraction_jobs SET attempt_count = attempt_count - 1 WHERE job_id = %s", (job_id,))
                     finish(db, job, "pending", deferred, delay, extraction=True)
@@ -108,11 +133,24 @@ def work_once(dsn: str, provider, *, extractor: str, attempt_cost: int, daily_bu
                 if key != cache_key(source, extractor) or payload != request_payload(source):
                     raise IngestionError("model_input_changed")
                 contacted = True
-                spans = decode_response(provider(payload))
+                raw_result = provider(payload)
+                if isinstance(raw_result, ExtractorResult):
+                    meta = raw_result
+                    raw_bytes = raw_result.raw
+                else:
+                    meta = ExtractorResult(raw=raw_result)
+                    raw_bytes = raw_result
+                spans = decode_response(raw_bytes)
                 hold = save_run(db, job_id, source, extractor, "model", spans)
                 if hold is None or hold == "abstained":
                     put_cache(db, key, spans)
-                db.execute("UPDATE evidence.extraction_attempts SET outcome = 'ok' WHERE attempt_id = %s", (attempt_id,))
+                db.execute("""
+                    UPDATE evidence.extraction_attempts
+                    SET outcome = 'ok', provider = %s, model = %s, input_tokens = %s,
+                        output_tokens = %s, cached_tokens = %s, actual_microusd = %s, http_status = %s
+                    WHERE attempt_id = %s
+                    """, (meta.provider, meta.model, meta.input_tokens, meta.output_tokens,
+                          meta.cached_tokens, meta.actual_microusd, meta.http_status, attempt_id))
                 finish(db, job, "done", hold, extraction=True)
                 return "held" if hold else "done"
         except IngestionError as error:

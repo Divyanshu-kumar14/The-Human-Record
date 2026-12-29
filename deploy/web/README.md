@@ -56,8 +56,9 @@ bootstrap maps recognized legacy hash URLs to their corresponding paths.
 
 Run `bash deploy/web/test-staging.sh apps/tracker_flutter/build/web` from the repo
 root after building the bundle with its support notice. The disposable test
-requires nginx, curl, OpenSSL, uv and free loopback ports 18000 and 18443. Set
-`T22_CHROME_BINARY` to a compatible Chromium executable, with `chromedriver` on
+requires nginx, curl, OpenSSL, uv, Docker (for PostgreSQL 17) and free loopback
+ports 18000 and 18443. Set `T22_CHROME_BINARY` to a compatible Chromium
+executable, with `chromedriver` on
 `PATH` and port 9515 free, to exercise browser links and history. The rehearsal
 uses a temporary certificate and synthetic admission account. Do not use them on
 a shared host.

@@ -4,10 +4,15 @@ from datetime import date
 from hashlib import sha256
 
 from backend.reporting_window import ReportingWindow
-from .feed import MAX_BYTES, Candidate, IngestionError, approved_url
+from .documents import PERMITTED_TYPES, extract_document
+from .feed import MAX_BYTES, Candidate, IngestionError, approved_url, fetch_content
 
 NORMALIZATION_VERSION = "plain-nfc-1"
 SAFE_REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+ALLOWED_LANGUAGES = frozenset({
+    "en", "ar", "fr", "es", "uk", "ru", "my", "fa", "he", "so", "am", "ti", "sw", "pt", "de", "tr",
+})
+_LANG_TAG = re.compile(r"^([a-z]{2,3})(?:-[a-z0-9]{2,8})*$")
 
 
 def load_source(db, source_id: str):
@@ -42,6 +47,9 @@ def require_active(source):
 
 
 def pause_source(db, source_id, reason):
+    if reason == "source_access_denied":
+        db.execute("SELECT evidence.pause_source_access_denied(%s)", (source_id,))
+        return
     db.execute("""
         UPDATE evidence.source_registry SET state='paused', pause_reason=%(reason)s,
             approved_by=CASE WHEN %(revoked)s THEN NULL ELSE approved_by END,
@@ -54,10 +62,8 @@ def pause_source(db, source_id, reason):
 
 
 def expire_permissions(db):
-    return db.execute("""
-        UPDATE evidence.source_registry SET state='paused', pause_reason='permission_expired'
-        WHERE state='active' AND permission_expires_at <= clock_timestamp()
-        """).rowcount
+    row = db.execute("SELECT evidence.expire_source_permissions() AS affected").fetchone()
+    return row["affected"] if isinstance(row, dict) else row[0]
 
 
 def max_payload(source) -> int:
@@ -65,7 +71,9 @@ def max_payload(source) -> int:
 
 
 def normalize(body: bytes, language: str) -> str:
-    if language != "en" and not re.fullmatch(r"en(?:-[a-z0-9]{2,8})+", language):
+    tag = (language or "").strip().lower()
+    match = _LANG_TAG.fullmatch(tag)
+    if not match or match.group(1) not in ALLOWED_LANGUAGES:
         raise IngestionError("unsupported_language")
     return normalize_text(body)
 
@@ -78,6 +86,7 @@ def normalize_text(body: bytes) -> str:
     text = unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n")).strip()
     if not text:
         raise IngestionError("unsupported_text")
+    # Reject all Cc/Cf control chars (including Unicode bidi override chars) except newline/tab.
     if (
         any(unicodedata.category(char) in ("Cc", "Cf") and char not in "\n\t" for char in text)
         or re.search(r"<\s*(?:/?[a-zA-Z]|[!?])", text)
@@ -124,13 +133,15 @@ def capture(db, source, candidate: Candidate):
     version = db.execute("""
         INSERT INTO evidence.document_versions (
             document_id, policy_version, content_sha256, normalized_sha256, normalized_length,
-            normalization_version, parser_version, published_on, capture_status
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            normalization_version, parser_version, published_on, capture_status, language
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (document_id, content_sha256) DO NOTHING RETURNING version_id
         """, (document_id, source["policy_version"], candidate.digest,
               sha256(text.encode()).digest() if text is not None else None,
               len(text) if text is not None else None, NORMALIZATION_VERSION if text is not None else None,
-              candidate.parser_version, candidate.published_on, "normalized" if reason is None else "quarantined")).fetchone()
+              candidate.parser_version, candidate.published_on,
+              "normalized" if reason is None else "quarantined",
+              (candidate.language or "en").strip().lower() if _LANG_TAG.fullmatch((candidate.language or "").strip().lower()) else "en")).fetchone()
     if version is None:
         version = db.execute("""
             SELECT version_id, capture_status FROM evidence.document_versions
@@ -221,14 +232,36 @@ def allow_extraction(db, source, version_id, text: str, citation: str | None):
 
 
 def manual_import(db, source, reference: str, body: bytes, language: str,
-                  published_on: date | None = None, citation: str | None = None):
+                  published_on: date | None = None, citation: str | None = None,
+                  content_type: str = "text/plain"):
     require_active(source)
-    if source["connector_type"] not in ("manual", "fixture") or "text/plain" not in source["allowed_content_types"]:
+    if source["connector_type"] not in ("manual", "fixture", "api") or content_type not in source["allowed_content_types"]:
         raise IngestionError("import_type_disallowed")
-    candidate = Candidate(reference, body, sha256(body).digest(), published_on, language, "plain-text-1")
+    extracted, parser_version = extract_document(body, content_type, max_bytes=max_payload(source))
+    candidate = Candidate(reference, extracted, sha256(body).digest(), published_on, language, parser_version)
     version_id, text, reason = capture(db, source, candidate)
     if reason is None:
         allow_extraction(db, source, version_id, text, citation)
+    return version_id, reason
+
+
+def import_url(db, source, url: str, language: str = "en",
+               published_on: date | None = None, content_type: str = "text/plain"):
+    """Securely fetch an approved HTTPS document URL with SSRF pinning and queue it for screening."""
+    require_active(source)
+    if content_type not in PERMITTED_TYPES or content_type not in source["allowed_content_types"]:
+        raise IngestionError("import_type_disallowed")
+    clean_url, _ = approved_url(url, source["approved_hosts"])
+    raw = fetch_content(clean_url, source["approved_hosts"], {content_type}, max_payload(source))
+    extracted, parser_version = extract_document(raw, content_type, max_bytes=max_payload(source))
+    reference = "url-" + sha256(clean_url.encode("utf-8")).hexdigest()[:32]
+    candidate = Candidate(reference, extracted, sha256(raw).digest(), published_on, language, parser_version)
+    version_id, _, reason = capture(db, source, candidate)
+    if reason is None:
+        db.execute("UPDATE evidence.documents SET original_reference = %s WHERE source_id = %s AND canonical_reference = %s",
+                   (clean_url, source["source_id"], reference))
+        enqueue(db, "screen_version", source, f"screen:{version_id}:{source['ingestion_generation']}",
+                version_id, "screening_required")
     return version_id, reason
 
 

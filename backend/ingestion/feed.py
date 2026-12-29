@@ -1,11 +1,13 @@
 import ipaddress
 import json
 import re
+import secrets
 import socket
 import subprocess
+import zlib
 from concurrent.futures import Future
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from email.utils import parsedate_to_datetime
 from functools import cache
 from hashlib import sha256
@@ -18,7 +20,9 @@ from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
 MAX_BYTES = 1024 * 1024
-RSS_TYPES = frozenset({"application/rss+xml", "application/xml", "text/xml"})
+RSS_TYPES = frozenset({"application/rss+xml", "application/atom+xml", "application/xml", "text/xml"})
+ATOM_NS = "{http://www.w3.org/2005/Atom}"
+XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 DNS_SLOTS = BoundedSemaphore(4)
 MAX_REDIRECTS = 3
 IPV6_GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
@@ -104,12 +108,15 @@ def request(url: str, host: str, address: str, limit: int, timeout: float):
     if timeout <= 0:
         raise IngestionError("fetch_timeout", retryable=True)
     pinned_address = f"[{address}]" if ":" in address else address
+    meta_sep = f"\n__THR_META_{secrets.token_hex(16)}__\n".encode("ascii")
+    hdr_sep = f"\n__THR_HDR_{secrets.token_hex(16)}__\n".encode("ascii")
+    write_out = meta_sep.decode("ascii") + "%{json}" + hdr_sep.decode("ascii") + "%{header_json}"
     try:
         result = subprocess.run([
             "curl", "--disable", "--silent", "--globoff", "--noproxy", "*", "--proto", "=https",
             "--resolve", f"{host}:443:{pinned_address}", "--max-time", f"{max(timeout, 0.001):.3f}",
             "--max-filesize", str(limit), "--header", "Accept-Encoding: identity",
-            "--write-out", "\n%{json}\n%{header_json}", "--url", url,
+            "--write-out", write_out, "--url", url,
         ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout + 1)
     except subprocess.TimeoutExpired:
         raise IngestionError("fetch_timeout", retryable=True) from None
@@ -122,7 +129,8 @@ def request(url: str, host: str, address: str, limit: int, timeout: float):
     if result.returncode:
         raise IngestionError("fetch_rejected")
     try:
-        body, metadata, headers = result.stdout.rsplit(b"\n", 2)
+        body, rest = result.stdout.rsplit(meta_sep, 1)
+        metadata, headers = rest.split(hdr_sep, 1)
         return body, json.loads(metadata), json.loads(headers)
     except (ValueError, UnicodeError):
         raise IngestionError("fetch_rejected") from None
@@ -130,6 +138,20 @@ def request(url: str, host: str, address: str, limit: int, timeout: float):
 
 def fetch_feed(url: str, hosts, content_types, max_bytes: int) -> bytes:
     return fetch_content(url, hosts, RSS_TYPES.intersection(content_types), max_bytes)
+
+
+def _gunzip_bounded(body: bytes, limit: int) -> bytes:
+    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        out = decompressor.decompress(body, max_length=limit + 1)
+        if decompressor.unconsumed_tail or len(out) > limit:
+            raise IngestionError("body_too_large")
+        out += decompressor.flush()
+    except zlib.error:
+        raise IngestionError("fetch_rejected") from None
+    if len(out) > limit:
+        raise IngestionError("body_too_large")
+    return out
 
 
 def fetch_content(url: str, hosts, allowed_types, max_bytes: int) -> bytes:
@@ -159,27 +181,87 @@ def fetch_content(url: str, hosts, allowed_types, max_bytes: int) -> bytes:
         if len(body) > limit:
             raise IngestionError("body_too_large")
         content_type = (metadata.get("content_type") or "").split(";", 1)[0].strip().lower()
-        if content_type not in allowed_types or headers.get("content-encoding", ["identity"]) != ["identity"]:
+        encodings = [e.strip().lower() for e in headers.get("content-encoding", ["identity"]) if e.strip()]
+        if content_type not in allowed_types:
+            raise IngestionError("fetch_type_disallowed")
+        if encodings == ["gzip"] or (encodings == ["identity"] and body.startswith(b"\x1f\x8b")):
+            body = _gunzip_bounded(body, limit)
+        elif encodings != ["identity"]:
             raise IngestionError("fetch_type_disallowed")
         return body
     raise IngestionError("redirect_disallowed")
 
 
 def publication_day(value: str) -> date | None:
+    text = (value or "").strip()
+    if text.endswith(" Z"):
+        text = text[:-2] + " +0000"
     try:
-        timestamp = parsedate_to_datetime(value)
+        timestamp = parsedate_to_datetime(text)
     except (ValueError, TypeError, OverflowError):
         return None
     return timestamp.date() if timestamp.utcoffset() is not None else None
 
 
+def iso_publication_day(value: str) -> date | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.date() if parsed.tzinfo is not None else None
+
+
+def _parse_atom(root) -> list[Candidate]:
+    ns = ATOM_NS if root.tag == f"{ATOM_NS}feed" else ""
+    feed_lang = (root.attrib.get(XML_LANG) or "").strip().lower()
+    items = []
+    references = set()
+    for entry in root.findall(f"{ns}entry")[:100]:
+        identity = (entry.findtext(f"{ns}id", "") or "").strip()
+        if not identity:
+            for link in entry.findall(f"{ns}link"):
+                href = (link.attrib.get("href") or "").strip()
+                if link.attrib.get("rel", "alternate") == "alternate" and href:
+                    try:
+                        identity, _ = approved_url(href, {urlsplit(href).hostname})
+                        break
+                    except (ValueError, IngestionError):
+                        continue
+        if not identity:
+            continue
+        reference = "atom-" + sha256(identity.encode("utf-8")).hexdigest()
+        if reference in references:
+            raise IngestionError("duplicate_feed_identity")
+        references.add(reference)
+        language = (entry.attrib.get(XML_LANG) or feed_lang).strip().lower()
+        body_el = entry.find(f"{ns}content")
+        if body_el is None:
+            body_el = entry.find(f"{ns}summary")
+        raw = b""
+        if body_el is not None and not len(body_el):
+            ctype = (body_el.attrib.get("type") or "text").strip().lower()
+            if ctype in ("text", "text/plain"):
+                raw = (body_el.text or "").encode("utf-8")
+        entry.tail = None
+        digest = sha256(language.encode("utf-8") + b"\x00" + tostring(entry)).digest()
+        pub_raw = entry.findtext(f"{ns}published", "") or entry.findtext(f"{ns}updated", "")
+        items.append(Candidate(reference, raw, digest, iso_publication_day(pub_raw), language, "atom-entry-1"))
+    return items
+
+
 def parse_feed(body: bytes) -> list[Candidate]:
     if len(body) > MAX_BYTES:
         raise IngestionError("body_too_large")
+    if body.startswith(b"\xef\xbb\xbf"):
+        body = body[3:]
     try:
         root = fromstring(body, forbid_dtd=True)
     except (ParseError, DefusedXmlException, ValueError, LookupError):
         raise IngestionError("invalid_feed") from None
+    if root.tag in (f"{ATOM_NS}feed", "feed"):
+        return _parse_atom(root)
     channel = root.find("channel") if root.tag == "rss" else None
     if channel is None:
         raise IngestionError("invalid_feed")

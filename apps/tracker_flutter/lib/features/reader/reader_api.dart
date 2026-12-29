@@ -101,8 +101,10 @@ final class ReaderApi implements ReaderSource {
           .timeout(timeout);
       _checkCompatibility(response);
       if (response.statusCode == 401 || response.statusCode == 403) {
-        throw const ReaderFailure(
-          'Access expired or restricted. Reconnect to the private demo and retry.',
+        throw ReaderFailure(
+          environment == 'demo'
+              ? 'Access expired or restricted. Reconnect to the private demo and retry.'
+              : 'Access expired or restricted. Sign in or retry when access is restored.',
         );
       }
       if (response.bodyBytes.length > 1024 * 1024) {

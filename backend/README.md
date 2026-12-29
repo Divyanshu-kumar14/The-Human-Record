@@ -26,7 +26,7 @@ The extraction integration tests also use curl 8.4 or newer and create and drop 
 
 ## Ingesting approved sources
 
-Use the ingestion CLI from a trusted operator environment with `DATABASE_URL` set. A clean database starts without any source entries. Follow the [demo source policy](../specs/Demo%20Corpus%20and%20Source%20Policy.md) before enabling one. For a local synthetic demo, register only this fixture source after migrating.
+Use the ingestion CLI from a trusted operator environment with `DATABASE_URL` set. A clean database starts without any source entries. Follow the internal demo source policy before enabling one. For a local synthetic demo, register only this fixture source after migrating.
 
 ```sql
 INSERT INTO evidence.policy_versions (version, rules, effective_on, reason)
@@ -99,4 +99,4 @@ See [review/README.md](review/README.md) for the managed authentication configur
 
 ## Restricted demo operations
 
-Use the [operator runbook](operations/README.md) for synthetic rehearsal, internal metrics, daily encrypted backup and quarantined recovery. Shared demo admission is governed by the [readiness record](../specs/Restricted%20Demo%20Readiness.md).
+Use the [operator runbook](operations/README.md) for synthetic rehearsal, internal metrics, daily encrypted backup and quarantined recovery. Shared demo admission is governed by the internal readiness record.

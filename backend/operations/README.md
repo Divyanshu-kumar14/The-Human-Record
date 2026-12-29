@@ -6,9 +6,9 @@ Use a dedicated PostgreSQL 17 cluster, approved synthetic fixture corpus, and se
 
 1. Apply migrations using an owner connection and `python -m backend.migrate`. Create dedicated least-privilege database logins, using the [review grants](../review/README.md) and [publication grants](../publication/README.md). Keep the owner connection on the operator host. Do not share credentials across environments.
 2. Configure a managed identity provider with MFA, live introspection and expiring role grants. Establish separate reviewer, publisher and administrator assignments. Verify disabled accounts lose access immediately.
-3. Follow the [source policy](../../specs/Demo%20Corpus%20and%20Source%20Policy.md) and [ingestion and manual extraction instructions](../README.md). Use fictional English fixtures only. The demo caps are zero external fetches, external archives, paid services, and third-party model tokens. Disable RSS scheduling and the model worker. Obtain approval before changing any cap.
+3. Follow the internal source policy and [ingestion and manual extraction instructions](../README.md). Use fictional English fixtures only. The demo caps are zero external fetches, external archives, paid services, and third-party model tokens. Disable RSS scheduling and the model worker. Obtain approval before changing any cap.
 4. Start the API with `uv run --project backend --locked uvicorn backend.main:app --host 127.0.0.1` behind the authorized gateway. Serve the Flutter build from the approved origin. Grant reader access only to sanitized current views. Enforce TLS and no-store responses, and exclude request/response bodies, credentials and restricted data from gateway logs, traces and crash diagnostics.
-5. Verify staff coverage, named private correction and safety contacts, access and retention register, encrypted backups, and the release gates in the [rehearsal record](../../specs/Restricted%20Demo%20Readiness.md).
+5. Verify staff coverage, named private correction and safety contacts, access and retention register, encrypted backups, and the release gates in the internal rehearsal record.
 
 ## Staffed operations
 

@@ -43,10 +43,10 @@ final buildConfig = const AppConfig._build(
 final class AppConfig {
   AppConfig({
     required this.environment,
-    String apiOriginOverride = '',
+    this._apiOriginOverride = '',
     this.androidAppLinkHost = '',
     this.iosAppLinkHost = '',
-  }) : _apiOriginOverride = apiOriginOverride {
+  }) {
     _validated();
   }
 

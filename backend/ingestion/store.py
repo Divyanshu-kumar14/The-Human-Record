@@ -67,6 +67,10 @@ def max_payload(source) -> int:
 def normalize(body: bytes, language: str) -> str:
     if language != "en" and not re.fullmatch(r"en(?:-[a-z0-9]{2,8})+", language):
         raise IngestionError("unsupported_language")
+    return normalize_text(body)
+
+
+def normalize_text(body: bytes) -> str:
     try:
         text = body.decode("utf-8-sig")
     except UnicodeError:
@@ -263,7 +267,7 @@ def mark_citation_unavailable(db, source, reference: str, *, missing_ok=False):
 
 
 def purge_expired(db, source) -> int:
-    return db.execute("""
+    result = db.execute("""
         DELETE FROM evidence.document_version_content p
         USING evidence.document_versions v, evidence.documents d
         WHERE p.version_id = v.version_id AND v.document_id = d.document_id AND d.source_id = %s
@@ -275,3 +279,16 @@ def purge_expired(db, source) -> int:
                 AND o.screened_at > now() - make_interval(days => %s)
           ))
         """, (source["source_id"], source["retention_class"] != "internal", source["retention_days"])).rowcount
+    return result + db.execute("""
+        WITH expired AS (
+            SELECT pair_id,original_span_id,translated_span_id FROM evidence.translation_pairs
+            WHERE source_id=%s AND (expires_at<=clock_timestamp() OR source_generation<>%s OR %s)
+        ), removed_transliterations AS (
+            DELETE FROM evidence.translation_transliterations n USING expired t WHERE t.pair_id=n.pair_id
+        )
+        DELETE FROM evidence.document_version_content p
+        USING expired t, evidence.evidence_spans s
+        WHERE s.span_id IN (t.original_span_id,t.translated_span_id) AND p.version_id=s.version_id
+        """, (source["source_id"], source["ingestion_generation"],
+              source["state"] != "active" or source["retention_class"] != "internal"
+              or not source["permission_valid"])).rowcount

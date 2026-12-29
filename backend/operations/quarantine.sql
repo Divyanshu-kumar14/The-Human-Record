@@ -21,6 +21,12 @@ BEGIN
         UPDATE evidence.export_approvals SET revoked_at = clock_timestamp() WHERE revoked_at IS NULL;
         UPDATE evidence.restricted_exports SET revoked_at = clock_timestamp() WHERE revoked_at IS NULL;
     END IF;
+    IF to_regclass('evidence.translation_pairs') IS NOT NULL THEN
+        UPDATE evidence.translation_qualifications SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;
+        DELETE FROM evidence.translation_transliterations;
+        DELETE FROM evidence.document_version_content p USING evidence.document_versions v
+        WHERE p.version_id=v.version_id AND v.parser_version='translation-review-1';
+    END IF;
 END;
 $$;
 UPDATE evidence.source_registry SET state = 'paused', pause_reason = 'restore_quarantine'

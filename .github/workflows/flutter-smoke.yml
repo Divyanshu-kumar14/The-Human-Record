@@ -5,12 +5,14 @@ on:
     paths:
       - 'apps/tracker_flutter/**'
       - 'contracts/**'
+      - 'deploy/web/**'
       - '.github/workflows/flutter-smoke.yml'
   push:
     branches: [main]
     paths:
       - 'apps/tracker_flutter/**'
       - 'contracts/**'
+      - 'deploy/web/**'
       - '.github/workflows/flutter-smoke.yml'
   workflow_dispatch:
 
@@ -140,4 +142,31 @@ jobs:
         with:
           name: flutter-${{ matrix.target }}-demo
           path: apps/tracker_flutter/${{ matrix.artifact }}
+          if-no-files-found: error
+      - name: Build the restricted web staging bundle
+        if: matrix.target == 'web'
+        run: |
+          flutter build web --release --no-pub --no-web-resources-cdn --dart-define=APP_ENV=staging
+          cp ../../deploy/web/support.html build/web/
+      - name: Install HTTPS rehearsal tools
+        if: matrix.target == 'web'
+        working-directory: .
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends nginx
+          python3 -m venv "$RUNNER_TEMP/web-tools"
+          "$RUNNER_TEMP/web-tools/bin/pip" install uv==0.12.17
+          echo "$RUNNER_TEMP/web-tools/bin" >> "$GITHUB_PATH"
+      - name: Rehearse restricted HTTPS ingress
+        if: matrix.target == 'web'
+        working-directory: .
+        run: |
+          export T22_CHROME_BINARY=$(command -v google-chrome)
+          test -n "$T22_CHROME_BINARY"
+          bash deploy/web/test-staging.sh apps/tracker_flutter/build/web
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.target == 'web'
+        with:
+          name: flutter-web-staging-rehearsal
+          path: apps/tracker_flutter/build/web
           if-no-files-found: error

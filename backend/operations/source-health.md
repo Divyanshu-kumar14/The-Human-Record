@@ -2,7 +2,7 @@
 
 ## Approve coverage before scheduling
 
-The restricted demo remains synthetic with zero external fetches. For a controlled pilot, assess each proposed source individually against the [source policy](../../specs/Demo%20Corpus%20and%20Source%20Policy.md). Record the responsible owner, reviewer and review date, permission reference and expiry, approved hosts and media types, polling and byte caps, citation rights, and retention class and duration. Create an approved `evidence.policy_versions` record before applying policy changes to `evidence.source_registry`. Each registry generation preserves its settings in `evidence.source_policy_history`. Existing sources with unspecified expiry need an explicit time-bound approval before citation monitoring can be enabled.
+The restricted demo remains synthetic with zero external fetches. For a controlled pilot, assess each proposed source individually against the internal source policy. Record the responsible owner, reviewer and review date, permission reference and expiry, approved hosts and media types, polling and byte caps, citation rights, and retention class and duration. Create an approved `evidence.policy_versions` record before applying policy changes to `evidence.source_registry`. Each registry generation preserves its settings in `evidence.source_policy_history`. Existing sources with unspecified expiry need an explicit time-bound approval before citation monitoring can be enabled.
 
 Only explicitly reviewed, retained English plain-text reports with a canonical approved HTTPS citation and exact captured bytes qualify for automatic citation checks. Import the report using `import-text` with `--citation`, then attest that the original link and contents are safe to monitor.
 

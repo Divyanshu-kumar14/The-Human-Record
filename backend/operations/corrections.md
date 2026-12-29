@@ -1,6 +1,6 @@
 # Staffed pilot corrections
 
-Keep shared admission restricted until the operators have completed the [demo release gates](../../specs/Restricted%20Demo%20Readiness.md) and signed the correction rehearsal. The application accepts reports only during an authorized staffing window.
+Keep shared admission restricted until the operators have completed the internal demo release gates and signed the correction rehearsal. The application accepts reports only during an authorized staffing window.
 
 ## Coverage and handover
 

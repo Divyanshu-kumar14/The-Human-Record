@@ -38,3 +38,8 @@ GRANT SELECT ON evidence.operator_source_health, evidence.operator_source_follow
 GRANT SELECT ON evidence.corrections TO human_record_review;
 GRANT UPDATE (description,acknowledged_at,withheld_revision,closed_at,disposition)
     ON evidence.corrections TO human_record_review;
+GRANT SELECT ON reader.current_records TO human_record_review;
+GRANT SELECT ON evidence.export_approvals TO human_record_review;
+GRANT UPDATE (rate_window, rate_count) ON evidence.export_approvals TO human_record_review;
+GRANT SELECT, INSERT ON evidence.restricted_exports TO human_record_review;
+GRANT UPDATE (revoked_at) ON evidence.restricted_exports TO human_record_review;

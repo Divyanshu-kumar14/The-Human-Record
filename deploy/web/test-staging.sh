@@ -19,6 +19,9 @@ cleanup() {
     kill "$driver_pid" 2>/dev/null || true
     wait "$driver_pid" 2>/dev/null || true
   fi
+  if [[ -n ${container:-} ]]; then
+    docker stop "$container" >/dev/null 2>&1 || true
+  fi
   rm -rf -- "$fixture"
 }
 trap cleanup EXIT
@@ -48,7 +51,21 @@ http {
 }
 NGINX
 
+password=$(openssl rand -hex 20)
+container=$(docker run --rm -d -e POSTGRES_PASSWORD="$password" -p 127.0.0.1::5432 postgres:17)
+for attempt in $(seq 1 30); do
+  if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+address=$(docker port "$container" 5432/tcp)
+database="postgresql://postgres:$password@$address/postgres"
+DATABASE_URL="$database" uv run --project backend --locked python -m backend.migrate
+docker exec "$container" psql -v ON_ERROR_STOP=1 -U postgres -c 'CREATE ROLE human_record_review NOLOGIN'
+docker exec -i "$container" psql -v ON_ERROR_STOP=1 -U postgres < backend/review/grants.sql
+
 TRACKER_ENV=staging TRACKER_MIN_SAFE_BUILD=2 REVIEW_WEB_ORIGIN="$origin" \
+  REVIEW_AUTH_MODE=introspection REVIEW_DATABASE_URL="$database?options=-crole%3Dhuman_record_review" \
+  REVIEW_SESSION_KEY="$(openssl rand -base64 32)" \
   REVIEW_AUTHORIZE_URL=https://identity.invalid/authorize REVIEW_CLIENT_ID=staging-fixture \
   uv run --project backend --locked uvicorn backend.main:app \
   --host 127.0.0.1 --port 18000 --no-access-log > "$fixture/api.log" 2>&1 &

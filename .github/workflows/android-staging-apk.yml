@@ -1,0 +1,96 @@
+name: Build Android staging test APK
+
+on:
+  push:
+    branches: [feat/supabase-backend-auth]
+    paths:
+      - '.github/workflows/android-staging-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-staging-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  API_ORIGIN: https://the-human-record-api-gpsm.onrender.com
+  ANDROID_APP_LINK_HOST: the-human-record-api-gpsm.onrender.com
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/tracker_flutter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version-file: apps/tracker_flutter/pubspec.yaml
+          cache: true
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21.0.13+2'
+          cache: gradle
+          cache-dependency-path: |
+            apps/tracker_flutter/android/**/*.gradle.kts
+            apps/tracker_flutter/android/gradle/wrapper/gradle-wrapper.properties
+
+      - run: flutter pub get --enforce-lockfile
+
+      - name: Build arm64-v8a staging release APK with ephemeral key
+        env:
+          ANDROID_KEY_ALIAS: ephemeral-staging-test
+        run: |
+          umask 077
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/ephemeral-staging-test.p12"
+          pw="$(openssl rand -hex 24)"
+          export ANDROID_STORE_PASSWORD="$pw"
+          export ANDROID_KEY_PASSWORD="$pw"
+          trap 'rm -f "$ANDROID_KEYSTORE"' EXIT
+
+          keytool -genkeypair -noprompt \
+            -keystore "$ANDROID_KEYSTORE" -storetype PKCS12 \
+            -storepass:env ANDROID_STORE_PASSWORD \
+            -keypass:env ANDROID_KEY_PASSWORD \
+            -alias "$ANDROID_KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 7 \
+            -dname 'CN=The Human Record Staging Test'
+
+          flutter build apk --release --no-pub \
+            --target-platform android-arm64 \
+            --dart-define=APP_ENV=staging \
+            --dart-define="API_ORIGIN=$API_ORIGIN" \
+            --dart-define="ANDROID_APP_LINK_HOST=$ANDROID_APP_LINK_HOST"
+
+          python3 -E android/verify-candidate-manifest.py "$ANDROID_APP_LINK_HOST"
+
+          apk="build/app/outputs/flutter-apk/app-release.apk"
+          apksigner_bin="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [[ -n "$apksigner_bin" ]]; then
+            "$apksigner_bin" verify --print-certs "$apk"
+          else
+            echo "apksigner not found; skipping standalone signature dump" >&2
+          fi
+
+          out="$RUNNER_TEMP/android-staging-apk"
+          mkdir -p "$out"
+          cp "$apk" "$out/the-human-record-staging-arm64.apk"
+          (cd "$out" && sha256sum the-human-record-staging-arm64.apk > SHA256SUMS)
+          ls -lh "$out"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-staging-test-apk
+          path: ${{ runner.temp }}/android-staging-apk
+          if-no-files-found: error
+          retention-days: 7

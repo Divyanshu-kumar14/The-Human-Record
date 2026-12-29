@@ -33,12 +33,12 @@ bool _isApprovedOverride(String environment, String override) {
   return _isApprovedHttpsOrigin(override);
 }
 
-final buildConfig = AppConfig(
+final buildConfig = const AppConfig._build(
   environment: String.fromEnvironment('APP_ENV', defaultValue: 'demo'),
   apiOriginOverride: String.fromEnvironment('API_ORIGIN'),
   androidAppLinkHost: String.fromEnvironment('ANDROID_APP_LINK_HOST'),
   iosAppLinkHost: String.fromEnvironment('IOS_APP_LINK_HOST'),
-);
+)._validated();
 
 final class AppConfig {
   AppConfig({
@@ -46,6 +46,16 @@ final class AppConfig {
     String apiOriginOverride = '',
     this.androidAppLinkHost = '',
     this.iosAppLinkHost = '',
+  }) : _apiOriginOverride = apiOriginOverride {
+    _validated();
+  }
+
+  // Constant assertions reject mismatched known origins during compilation.
+  const AppConfig._build({
+    required this.environment,
+    required String apiOriginOverride,
+    required this.androidAppLinkHost,
+    required this.iosAppLinkHost,
   }) : assert(
          environment == 'demo' ||
              environment == 'staging' ||
@@ -53,7 +63,15 @@ final class AppConfig {
          'APP_ENV must be demo, staging, or production.',
        ),
        assert(
-         _isApprovedOverride(environment, apiOriginOverride),
+         (apiOriginOverride != _demoOrigin || environment == 'demo') &&
+             (apiOriginOverride != _stagingOrigin ||
+                 environment == 'staging') &&
+             (apiOriginOverride != _productionOrigin ||
+                 environment == 'production') &&
+             (apiOriginOverride != 'http://127.0.0.1:8000' ||
+                 environment == 'demo') &&
+             (apiOriginOverride != 'http://10.0.2.2:8000' ||
+                 environment == 'demo'),
          'API_ORIGIN is not approved for APP_ENV.',
        ),
        _apiOriginOverride = apiOriginOverride;
@@ -62,6 +80,18 @@ final class AppConfig {
   final String androidAppLinkHost;
   final String iosAppLinkHost;
   final String _apiOriginOverride;
+
+  AppConfig _validated() {
+    if (environment != 'demo' &&
+        environment != 'staging' &&
+        environment != 'production') {
+      throw ArgumentError('APP_ENV must be demo, staging, or production.');
+    }
+    if (!_isApprovedOverride(environment, _apiOriginOverride)) {
+      throw ArgumentError('API_ORIGIN is not approved for APP_ENV.');
+    }
+    return this;
+  }
 
   String get apiOrigin {
     if (_apiOriginOverride.isNotEmpty) return _apiOriginOverride;

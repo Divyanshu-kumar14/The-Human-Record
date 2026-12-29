@@ -56,3 +56,6 @@ BEGIN
     END IF;
 END;
 $$;
+GRANT SELECT ON evidence.current_translation_pairs, evidence.translation_qualifications,
+    evidence.translation_reviews TO human_record_review;
+GRANT INSERT ON evidence.translation_reviews TO human_record_review;

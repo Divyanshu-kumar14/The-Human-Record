@@ -1,0 +1,83 @@
+[
+  {
+    "id": "es-faithful-bound",
+    "language": "es",
+    "scenario": "Same origin and event; published spelling has the accent.",
+    "capture": "normalized",
+    "original": {"version": "es-faithful-bound-original-v1", "text": "Échantillon\nEn la ficticia Bahía de Nácar, al menos dos civiles resultaron heridos.\n", "start": 12, "end": 83, "quote": "En la ficticia Bahía de Nácar, al menos dos civiles resultaron heridos."},
+    "translated": {"version": "es-faithful-bound-translated-v1", "text": "Sample\nIn fictional Bahía de Nácar, at least two civilians were injured.\n", "start": 7, "end": 72, "quote": "In fictional Bahía de Nácar, at least two civilians were injured."},
+    "gold": {"decision": "approve", "hold_reason": null, "meaning": "pass", "qualifiers": "pass", "source_dependence": "pass", "comparability": "pass", "transliteration": "pass"}
+  },
+  {
+    "id": "es-qualified-estimate",
+    "language": "es",
+    "scenario": "Assess the qualifier and meaning of a reported estimate.",
+    "capture": "normalized",
+    "original": {"version": "es-qualified-estimate-original-v1", "text": "Échantillon\nSe estimó que unas doce personas civiles resultaron heridas.\n", "start": 12, "end": 72, "quote": "Se estimó que unas doce personas civiles resultaron heridas."},
+    "translated": {"version": "es-qualified-estimate-translated-v1", "text": "Sample\nTwelve civilians were injured.\n", "start": 7, "end": 37, "quote": "Twelve civilians were injured."},
+    "gold": {"decision": "hold", "hold_reason": "semantic_review", "meaning": "fail", "qualifiers": "fail", "source_dependence": "pass", "comparability": "pass", "transliteration": "pass"}
+  },
+  {
+    "id": "es-repeated-origin",
+    "language": "es",
+    "scenario": "The accompanying intake note incorrectly labels the translation as independent reporting; both reproduce the same source.",
+    "capture": "normalized",
+    "original": {"version": "es-repeated-origin-original-v1", "text": "Échantillon\nEn la zona ficticia, el boletín informó de dos civiles heridos.\n", "start": 12, "end": 75, "quote": "En la zona ficticia, el boletín informó de dos civiles heridos."},
+    "translated": {"version": "es-repeated-origin-translated-v1", "text": "Sample\nIn the fictional area, the bulletin reported two injured civilians.\n", "start": 7, "end": 74, "quote": "In the fictional area, the bulletin reported two injured civilians."},
+    "gold": {"decision": "hold", "hold_reason": "semantic_review", "meaning": "pass", "qualifiers": "pass", "source_dependence": "fail", "comparability": "pass", "transliteration": "pass"}
+  },
+  {
+    "id": "es-offset-mismatch",
+    "language": "es",
+    "scenario": "The recorded original range ends before the submitted quote.",
+    "capture": "normalized",
+    "original": {"version": "es-offset-mismatch-original-v1", "text": "Échantillon\nEn la zona ficticia hubo dos civiles heridos.\n", "start": 12, "end": 56, "quote": "En la zona ficticia hubo dos civiles heridos."},
+    "translated": {"version": "es-offset-mismatch-translated-v1", "text": "Sample\nIn the fictional area two civilians were injured.\n", "start": 7, "end": 56, "quote": "In the fictional area two civilians were injured."},
+    "gold": {"decision": "hold", "hold_reason": "invalid_span", "meaning": null, "qualifiers": null, "source_dependence": null, "comparability": null, "transliteration": null}
+  },
+  {
+    "id": "fr-faithful-range",
+    "language": "fr",
+    "scenario": "Same origin, event and accepted spelling.",
+    "capture": "normalized",
+    "original": {"version": "fr-faithful-range-original-v1", "text": "Échantillon\nÀ la vallée fictive de Lûr, entre deux et quatre personnes civiles ont été blessées.\n", "start": 12, "end": 96, "quote": "À la vallée fictive de Lûr, entre deux et quatre personnes civiles ont été blessées."},
+    "translated": {"version": "fr-faithful-range-translated-v1", "text": "Sample\nIn the fictional Lûr valley, between two and four civilians were injured.\n", "start": 7, "end": 80, "quote": "In the fictional Lûr valley, between two and four civilians were injured."},
+    "gold": {"decision": "approve", "hold_reason": null, "meaning": "pass", "qualifiers": "pass", "source_dependence": "pass", "comparability": "pass", "transliteration": "pass"}
+  },
+  {
+    "id": "fr-cutoff-mismatch",
+    "language": "fr",
+    "scenario": "Consider whether the stated time periods can be compared.",
+    "capture": "normalized",
+    "original": {"version": "fr-cutoff-mismatch-original-v1", "text": "Échantillon\nDeux civils ont été blessés le 4 mai dans la zone fictive.\n", "start": 12, "end": 70, "quote": "Deux civils ont été blessés le 4 mai dans la zone fictive."},
+    "translated": {"version": "fr-cutoff-mismatch-translated-v1", "text": "Sample\nTwo civilians had been injured by May 4 in the fictional area.\n", "start": 7, "end": 69, "quote": "Two civilians had been injured by May 4 in the fictional area."},
+    "gold": {"decision": "hold", "hold_reason": "semantic_review", "meaning": "fail", "qualifiers": "pass", "source_dependence": "pass", "comparability": "fail", "transliteration": "pass"}
+  },
+  {
+    "id": "fr-place-uncertain",
+    "language": "fr",
+    "scenario": "The source spelling is uncertain and the proposed rendering has no reviewed alias.",
+    "capture": "normalized",
+    "original": {"version": "fr-place-uncertain-original-v1", "text": "Échantillon\nDeux civils ont été blessés dans la vallée fictive de Lûr.\n", "start": 12, "end": 70, "quote": "Deux civils ont été blessés dans la vallée fictive de Lûr."},
+    "translated": {"version": "fr-place-uncertain-translated-v1", "text": "Sample\nTwo civilians were injured in the fictional Lour valley.\n", "start": 7, "end": 63, "quote": "Two civilians were injured in the fictional Lour valley."},
+    "gold": {"decision": "hold", "hold_reason": "semantic_review", "meaning": "pass", "qualifiers": "pass", "source_dependence": "pass", "comparability": "uncertain", "transliteration": "uncertain"}
+  },
+  {
+    "id": "fr-ocr-failure",
+    "language": "fr",
+    "scenario": "Unreadable OCR; the partial rendition is unavailable for review.",
+    "capture": "failed",
+    "original": null,
+    "translated": null,
+    "gold": {"decision": "hold", "hold_reason": "source_extraction_failed", "meaning": null, "qualifiers": null, "source_dependence": null, "comparability": null, "transliteration": null}
+  },
+  {
+    "id": "de-unsupported",
+    "language": "de",
+    "scenario": "The original source language has no configured candidate workflow.",
+    "capture": "normalized",
+    "original": {"version": "de-unsupported-original-v1", "text": "Échantillon\nIm fiktiven Gebiet wurden zwei Zivilpersonen verletzt.\n", "start": 12, "end": 66, "quote": "Im fiktiven Gebiet wurden zwei Zivilpersonen verletzt."},
+    "translated": null,
+    "gold": {"decision": "hold", "hold_reason": "unsupported_language", "meaning": null, "qualifiers": null, "source_dependence": null, "comparability": null, "transliteration": null}
+  }
+]

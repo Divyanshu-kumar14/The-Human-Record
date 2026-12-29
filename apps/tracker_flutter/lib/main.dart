@@ -47,13 +47,45 @@ class _TrackerAppState extends State<TrackerApp> {
 
   @override
   Widget build(BuildContext context) {
-    ThemeData theme(Brightness brightness, {double contrast = 0}) => ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF345878),
+    ThemeData theme(Brightness brightness, {double contrast = 0}) {
+      final paper = brightness == Brightness.light && contrast == 0;
+      const burgundy = Color(0xFFAC1C2C);
+      final colors = ColorScheme.fromSeed(
+        seedColor: burgundy,
         brightness: brightness,
         contrastLevel: contrast,
-      ),
-    );
+        primary: paper ? burgundy : null,
+        surface: paper ? const Color(0xFFFFFDFB) : null,
+        onSurface: paper ? const Color(0xFF281D1D) : null,
+        onSurfaceVariant: paper ? const Color(0xFF706463) : null,
+        outlineVariant: paper ? const Color(0xFFE6DCDA) : null,
+        primaryContainer: paper ? const Color(0xFFFBE8E6) : null,
+        onPrimaryContainer: paper ? burgundy : null,
+      );
+      final base = ThemeData(
+        colorScheme: colors,
+        scaffoldBackgroundColor: paper ? const Color(0xFFFBF7F4) : null,
+        fontFamily: 'DMSans',
+      );
+      final text = base.textTheme;
+      return base.copyWith(
+        textTheme: text.copyWith(
+          headlineLarge: text.headlineLarge?.copyWith(
+            fontFamily: 'Fraunces',
+            fontWeight: FontWeight.w700,
+          ),
+          headlineMedium: text.headlineMedium?.copyWith(
+            fontFamily: 'Fraunces',
+            fontWeight: FontWeight.w700,
+          ),
+          titleLarge: text.titleLarge?.copyWith(
+            fontFamily: 'Fraunces',
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      );
+    }
+
     return MaterialApp.router(
       title: 'The Human Record',
       theme: theme(Brightness.light),

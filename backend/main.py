@@ -14,6 +14,7 @@ from backend.publication.api import router as public_router
 from backend.publication.corrections import router as corrections_router
 from backend.publication.exports import router as exports_router
 from backend.review.session import router as session_router
+from backend.review.translations import router as translations_router
 
 app = FastAPI(title="The Human Record")
 app.include_router(router)
@@ -21,6 +22,7 @@ app.include_router(session_router)
 app.include_router(public_router)
 app.include_router(corrections_router)
 app.include_router(exports_router)
+app.include_router(translations_router)
 
 
 @app.middleware("http")

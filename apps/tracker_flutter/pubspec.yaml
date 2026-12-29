@@ -26,3 +26,19 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/branding/dove-mark.png
+    - assets/branding/record-dove.webp
+    - assets/branding/dm-sans-OFL.txt
+    - assets/branding/fraunces-OFL.txt
+  fonts:
+    - family: DMSans
+      fonts:
+        - asset: assets/branding/dm-sans-regular.ttf
+        - asset: assets/branding/dm-sans-bold.ttf
+          weight: 700
+    - family: Fraunces
+      fonts:
+        - asset: assets/branding/fraunces-regular.ttf
+        - asset: assets/branding/fraunces-bold.ttf
+          weight: 700

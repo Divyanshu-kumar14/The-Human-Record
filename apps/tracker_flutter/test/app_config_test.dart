@@ -52,5 +52,36 @@ void main() {
       ),
       throwsAssertionError,
     );
+    expect(
+      () => AppConfig(
+        environment: 'production',
+        apiOriginOverride: 'http://the-human-record.onrender.com',
+      ),
+      throwsAssertionError,
+    );
+    expect(
+      () => AppConfig(
+        environment: 'production',
+        apiOriginOverride: 'https://user:pass@the-human-record.onrender.com',
+      ),
+      throwsAssertionError,
+    );
+    expect(
+      () => AppConfig(
+        environment: 'production',
+        apiOriginOverride: 'https://the-human-record.onrender.com/',
+      ),
+      throwsAssertionError,
+    );
+  });
+
+  test('accepts provider-generated HTTPS origins without custom domain', () {
+    const host = 'https://the-human-record.onrender.com';
+    for (final env in origins.keys) {
+      expect(
+        AppConfig(environment: env, apiOriginOverride: host).apiOrigin,
+        host,
+      );
+    }
   });
 }

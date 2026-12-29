@@ -112,6 +112,61 @@ def suggest(db, claim, *, limit=10):
             """, (place, start, start, end, *claim, claim.claim_id, limit)).fetchall()
 
 
+def duplicate_candidates(db, claim, *, limit=10):
+    """Surface possible duplicate claims across sources without ever auto-merging."""
+    if type(limit) is not int or not 1 <= limit <= _MAX_SUGGESTIONS:
+        raise ValueError("invalid_suggestion_limit")
+    with db.cursor(row_factory=dict_row) as cur:
+        row = _claim(cur, claim)
+        return cur.execute("""
+            WITH my_hashes AS (
+                SELECT DISTINCT v.normalized_sha256
+                FROM evidence.claim_evidence ce
+                JOIN evidence.evidence_spans s USING (span_id)
+                JOIN evidence.document_versions v USING (version_id)
+                WHERE (ce.claim_id, ce.claim_revision) = (%s, %s)
+                  AND v.normalized_sha256 IS NOT NULL
+            )
+            SELECT c.claim_id, c.revision, c.harm_type, c.coarse_region, c.event_start, c.event_end,
+                   EXISTS (
+                       SELECT 1 FROM evidence.claim_evidence ce
+                       JOIN evidence.evidence_spans s USING (span_id)
+                       JOIN evidence.document_versions v USING (version_id)
+                       JOIN my_hashes mh ON mh.normalized_sha256 = v.normalized_sha256
+                       WHERE (ce.claim_id, ce.claim_revision) = (c.claim_id, c.revision)
+                   ) AS shared_document_hash,
+                   (c.harm_type = %s AND lower(coalesce(c.coarse_region, '')) = lower(coalesce(%s, ''))
+                    AND coalesce(c.coarse_region, '') <> ''
+                    AND %s::date IS NOT NULL AND c.event_start IS NOT NULL
+                    AND daterange(c.event_start, coalesce(c.event_end, c.event_start), '[]')
+                        && daterange(%s::date, coalesce(%s::date, %s::date), '[]')) AS region_date_harm_overlap
+            FROM evidence.latest_claim_revisions c
+            WHERE c.claim_id <> %s
+              AND (
+                  EXISTS (
+                      SELECT 1 FROM evidence.claim_evidence ce
+                      JOIN evidence.evidence_spans s USING (span_id)
+                      JOIN evidence.document_versions v USING (version_id)
+                      JOIN my_hashes mh ON mh.normalized_sha256 = v.normalized_sha256
+                      WHERE (ce.claim_id, ce.claim_revision) = (c.claim_id, c.revision)
+                  )
+                  OR (c.harm_type = %s AND lower(coalesce(c.coarse_region, '')) = lower(coalesce(%s, ''))
+                      AND coalesce(c.coarse_region, '') <> ''
+                      AND %s::date IS NOT NULL AND c.event_start IS NOT NULL
+                      AND daterange(c.event_start, coalesce(c.event_end, c.event_start), '[]')
+                          && daterange(%s::date, coalesce(%s::date, %s::date), '[]'))
+              )
+            ORDER BY shared_document_hash DESC, region_date_harm_overlap DESC, c.claim_id
+            LIMIT %s
+            """, (
+            *claim,
+            row["harm_type"], row["coarse_region"], row["event_start"], row["event_start"], row["event_end"], row["event_start"],
+            claim.claim_id,
+            row["harm_type"], row["coarse_region"], row["event_start"], row["event_start"], row["event_end"], row["event_start"],
+            limit,
+        )).fetchall()
+
+
 def _create_incident(cur, claim):
     place, start, end = _match_inputs(cur, claim)
     row = cur.execute("""

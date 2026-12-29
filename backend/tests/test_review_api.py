@@ -67,8 +67,9 @@ async def request(method, path, token, body=None, key=None, extra_headers=(), ra
 
 
 class Response:
-    def __init__(self, data):
+    def __init__(self, data, status=200):
         self.data = data
+        self.status = status
 
     def __enter__(self):
         return self
@@ -156,6 +157,7 @@ class ReviewAPITests(unittest.TestCase):
             "REVIEW_INTROSPECTION_URL": "https://id.example/introspect", "REVIEW_ISSUER": "https://id.example",
             "REVIEW_AUDIENCE": "record", "REVIEW_CLIENT_ID": "workspace",
             "REVIEW_INTROSPECTION_AUTHORIZATION": "Basic fixture",
+            "REVIEW_SESSION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         })
         self.env.start()
         self.addCleanup(self.env.stop)

@@ -5,6 +5,7 @@ from hashlib import sha256
 import psycopg
 from psycopg.rows import dict_row
 
+from .documents import PERMITTED_TYPES, extract_document
 from .feed import Candidate, IngestionError, approved_url, fetch_content
 from .store import capture, enqueue, expire_permissions, load_source, mark_citation_unavailable, max_payload, pause_source, require_active
 
@@ -15,7 +16,7 @@ def register(db, source, reference):
             or not source["permission_reference"] or not source["permission_expires_at"]
             or source["retention_class"] != "internal"
             or not source["public_citation_allowed"] or not source["min_poll_interval_seconds"]
-            or not source["max_bytes"] or "text/plain" not in source["allowed_content_types"]):
+            or not source["max_bytes"] or not PERMITTED_TYPES.intersection(source["allowed_content_types"])):
         raise IngestionError("monitor_permission_required")
     document = db.execute("""
         SELECT d.document_id,d.original_reference,v.version_id
@@ -23,7 +24,7 @@ def register(db, source, reference):
         JOIN evidence.ingestion_observations o ON (o.version_id,o.generation)=(v.version_id,%s)
         JOIN evidence.policy_versions p ON p.version=v.policy_version
         JOIN evidence.document_version_content c ON c.version_id=v.version_id
-        WHERE d.source_id=%s AND d.canonical_reference=%s AND v.parser_version='plain-text-1'
+        WHERE d.source_id=%s AND d.canonical_reference=%s AND v.parser_version IN ('plain-text-1','pdf-pdftotext-1')
             AND v.policy_version=%s AND p.approved_at IS NOT NULL AND p.effective_on<=current_date
             AND o.screening='screened' AND o.policy_version=v.policy_version
             AND o.screened_at > clock_timestamp() - make_interval(days => %s)
@@ -89,10 +90,20 @@ def work_once(dsn):
     if reserved is None:
         return "idle"
     source, watch = reserved
+    allowed = PERMITTED_TYPES.intersection(source["allowed_content_types"]) or {"text/plain"}
+    parser_version = "plain-text-1"
+    extracted = None
     try:
-        body = fetch_content(watch["url"], source["approved_hosts"], {"text/plain"}, max_payload(source))
+        body = fetch_content(watch["url"], source["approved_hosts"], allowed, max_payload(source))
         digest = sha256(body).digest()
-        outcome = "available" if digest == watch["content_sha256"] else "changed"
+        if digest == watch["content_sha256"]:
+            outcome = "available"
+        else:
+            extracted, parser_version = extract_document(
+                body, "application/pdf" if body.startswith(b"%PDF-") else "text/plain",
+                max_bytes=max_payload(source),
+            )
+            outcome = "changed"
     except IngestionError as error:
         outcome = error.code
 
@@ -108,8 +119,8 @@ def work_once(dsn):
         db.execute("""
             UPDATE evidence.citation_monitors SET outcome=%s,checked_at=clock_timestamp() WHERE document_id=%s
             """, (outcome, watch["document_id"]))
-        if outcome == "changed" and source["reporting_window"] is None:
-            candidate = Candidate(watch["canonical_reference"], body, digest, None, "en", "plain-text-1")
+        if outcome == "changed" and source["reporting_window"] is None and extracted is not None:
+            candidate = Candidate(watch["canonical_reference"], extracted, digest, None, "en", parser_version)
             version, _, reason = capture(db, source, candidate)
             if reason is None:
                 enqueue(db, "screen_version", source, f"screen:{version}:{source['ingestion_generation']}",

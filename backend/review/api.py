@@ -154,10 +154,29 @@ def execute(authorization, role, operation, *, entity=None, body=None, key=None,
     try:
         if not authorization or not authorization.startswith("Bearer ") or not 7 < len(authorization) <= 8192:
             raise HTTPException(401, "session_required")
-        subject = auth.introspect(authorization[7:])
+        identity = auth.verify_token(authorization[7:])
+        subject = identity.subject
         with psycopg.connect(dsn, row_factory=dict_row, connect_timeout=3) as db:
             db.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
             db.execute("SET LOCAL statement_timeout = '10s'")
+            if identity.auth_session_id is not None:
+                if db.execute(
+                    "SELECT 1 FROM evidence.review_revoked_sessions WHERE auth_session_id = %s",
+                    (identity.auth_session_id,),
+                ).fetchone():
+                    raise HTTPException(401, "session_invalid")
+            if identity.mode == "supabase":
+                if identity.auth_session_id is None:
+                    raise HTTPException(401, "session_invalid")
+                try:
+                    live = db.execute(
+                        "SELECT evidence.supabase_session_active(%s::uuid, %s::uuid) AS active",
+                        (subject, identity.auth_session_id),
+                    ).fetchone()
+                except psycopg.errors.UndefinedFunction:
+                    raise HTTPException(503, "authentication_unavailable") from None
+                if not live or live["active"] is not True:
+                    raise HTTPException(401, "session_invalid")
             if body is not None:
                 db.execute("SELECT pg_advisory_xact_lock(%s)", (matching._REVIEW_LOCK,))
             actor = db.execute("""
@@ -331,6 +350,17 @@ def detail(claim_id: UUID, authorization: Authorization = None):
             """, ([m["claim_id"] for m in current["refs"]["members"]],)).fetchall()
         return current
     return execute(authorization, "reviewer", "detail_read", entity=claim_id, work=read)
+
+
+@router.get("/reviews/{claim_id}/duplicates")
+def duplicate_candidates(claim_id: UUID, authorization: Authorization = None):
+    def read(db, actor):
+        current = store.candidate(db, claim_id)
+        ref = matching.ClaimRef(claim_id, current["claim"]["revision"])
+        return {"claim_id": claim_id, "revision": ref.revision,
+                "candidates": matching.duplicate_candidates(db, ref),
+                "auto_merge": False}
+    return execute(authorization, "reviewer", "duplicates_read", entity=claim_id, work=read)
 
 
 @router.get("/receipts/{key}")

@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: the-human-record-api
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: feat/supabase-backend-auth
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz/ready
+    envVars:
+      - key: REVIEW_AUTH_MODE
+        value: supabase
+      - key: SUPABASE_URL
+        value: https://bfrstwebqlhwvonzdypl.supabase.co
+      - key: REVIEW_JWT_AUDIENCE
+        value: authenticated
+      - key: REVIEW_TRUST_PROXY_HEADERS
+        value: "1"
+      - key: TRACKER_ENV
+        value: staging
+      - key: TRACKER_MIN_SAFE_BUILD
+        value: "2"
+      - key: UVICORN_WORKERS
+        value: "1"
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: REVIEW_SESSION_KEY
+        sync: false
+      - key: REVIEW_WEB_ORIGIN
+        sync: false
+      - key: REVIEW_DATABASE_URL
+        sync: false
+      - key: READER_DATABASE_URL
+        sync: false
+      - key: EXTRACTION_DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

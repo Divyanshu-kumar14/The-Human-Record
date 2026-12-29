@@ -210,7 +210,7 @@ void main() {
       _size(tester, const Size(800, 1000));
       await tester.pumpWidget(
         TrackerApp(
-          config: const AppConfig(environment: 'demo'),
+          config: AppConfig(environment: 'demo'),
           source: api,
         ),
       );
@@ -353,7 +353,7 @@ void main() {
       );
       await tester.pumpWidget(
         TrackerApp(
-          config: const AppConfig(environment: 'demo'),
+          config: AppConfig(environment: 'demo'),
           source: api,
         ),
       );

@@ -99,7 +99,8 @@ def _read_json(request: Request, *, timeout: int = 5, max_bytes: int = _MAX_RESP
 
 
 def supabase_auth_request(method: str, path: str, *, body: dict | None = None,
-                          token: str | None = None, timeout: int = 5) -> tuple[int, dict]:
+                          token: str | None = None, timeout: int = 5,
+                          max_bytes: int = _MAX_RESPONSE_BYTES) -> tuple[int, dict]:
     if not path.startswith("/auth/v1/") or ".." in path or "\\" in path:
         raise HTTPException(503, "authentication_unavailable")
     base_url, api_key, _, _ = supabase_config()
@@ -111,7 +112,7 @@ def supabase_auth_request(method: str, path: str, *, body: dict | None = None,
         headers["Content-Type"] = "application/json"
         data = json.dumps(body).encode("utf-8")
     request = Request(base_url + path, data=data, headers=headers, method=method)
-    return _read_json(request, timeout=timeout)
+    return _read_json(request, timeout=timeout, max_bytes=max_bytes)
 
 
 def _fetch_jwks(issuer: str, *, force_refresh: bool = False, missing_kid: str | None = None) -> dict[str, dict]:

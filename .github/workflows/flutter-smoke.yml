@@ -75,7 +75,6 @@ jobs:
             build: apk --debug
             artifact: build/app/outputs/flutter-apk/app-debug.apk
           - target: linux
-            build: linux --release
             artifact: build/linux-smoke.tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,7 +97,9 @@ jobs:
       - if: matrix.target == 'linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev
+          sudo apt-get install -y --no-install-recommends clang clang-18 cmake ninja-build pkg-config \
+            libgtk-3-dev libstdc++-12-dev desktop-file-utils xdg-utils libgtk-3-bin \
+            xvfb xauth xdotool libgl1-mesa-dri at-spi2-core python3-pyatspi
       - run: flutter pub get --enforce-lockfile
       - name: Verify staging rejects the production API
         if: matrix.target == 'web'
@@ -113,7 +114,8 @@ jobs:
             tail -n 30 "$log" >&2
             exit 1
           fi
-      - run: flutter build ${{ matrix.build }} --no-pub --dart-define=APP_ENV=demo
+      - if: matrix.target != 'linux'
+        run: flutter build ${{ matrix.build }} --no-pub --dart-define=APP_ENV=demo
       - name: Verify Android bundle signing and release manifest
         if: matrix.target == 'android'
         env:
@@ -128,8 +130,12 @@ jobs:
             -storepass:env ANDROID_STORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" \
             -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Disposable Android CI'
           bash android/build-candidate.sh demo
-      - if: matrix.target == 'linux'
-        run: tar -czf build/linux-smoke.tar.gz -C build/linux/x64/release bundle
+      - name: Build, test-sign and exercise the installed Linux package
+        if: matrix.target == 'linux'
+        run: |
+          linux/build-candidate.sh --smoke
+          bash linux/test-candidate.sh
+          tar -czf build/linux-smoke.tar.gz -C build/linux/x64/release bundle
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flutter-${{ matrix.target }}-demo

@@ -34,7 +34,7 @@ async def review_headers(request, call_next):
         response = await call_next(request)
     if path.startswith(("/internal/", "/review-auth/", "/v1/")):
         response.headers["Cache-Control"] = "no-store"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Referrer-Policy"] = "same-origin" if path.startswith("/review-auth/") else "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
         if path.startswith("/review-auth/"):
             response.headers["X-Frame-Options"] = "DENY"
